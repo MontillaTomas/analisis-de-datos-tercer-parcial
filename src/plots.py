@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from matplotlib.lines import Line2D
 import matplotlib.pyplot as plt
@@ -614,6 +615,448 @@ def plot_fe_selection_vif(
     axes[1].set_title(f"Proxy distrital exacto: secondary ≈ 240 × rental (r = {r_val:.6f})")
     axes[1].set_xlabel("rental_price_per_sqm_monthly (RUB/m²)")
     axes[1].set_ylabel("secondary_price_per_sqm (miles RUB/m²)")
+
+    plt.tight_layout()
+    _maybe_save(fig, save_path)
+    plt.show()
+
+
+CLUSTER_PALETTE = ["#D62728", "#FF7F0E", "#2CA02C", "#1F77B4", "#9467BD", "#8C564B"]
+
+
+def plot_clustering_k_criteria(
+    crit_df: pd.DataFrame, chosen_k: int = 5, save_path: Path | None = None
+) -> None:
+    """Grilla 2x3 con los 7 criterios de selección de K sobre Mkt_3D."""
+    fig, axes = plt.subplots(2, 3, figsize=(18.0, 9.6))
+    k_all = crit_df["K"].to_numpy()
+    sub2 = crit_df[crit_df["K"] >= 2]
+    k2 = sub2["K"].to_numpy()
+
+    # [0,0] Codo: WCSS (↓) + % BSS/TSS (↑)
+    ax0 = axes[0, 0]
+    ax0.plot(k_all, crit_df["WCSS"] / 1000.0, "o-", color="#1F77B4", lw=2.0, label="WCSS (miles, ↓)")
+    ax0.axvline(chosen_k, color="#D62728", ls="--", lw=1.2, alpha=0.8)
+    ax0_r = ax0.twinx()
+    ax0_r.spines["top"].set_visible(False)
+    ax0_r.plot(k_all, crit_df["BSS_TSS_pct"], "s--", color="#FF7F0E", lw=1.6, label="% BSS / TSS (↑)")
+    ax0.set_title("1. Codo: WCSS (↓) y BSS/TSS (↑) — buscar quiebre")
+    ax0.set_xlabel("Número de clústeres K")
+    ax0.set_ylabel("WCSS (miles, ↓ mejor)", color="#1F77B4")
+    ax0_r.set_ylabel("Varianza explicada BSS/TSS (%, ↑ mejor)", color="#FF7F0E")
+    h1, l1 = ax0.get_legend_handles_labels()
+    h2, l2 = ax0_r.get_legend_handles_labels()
+    ax0.legend(h1 + h2, l1 + l2, fontsize=8, loc="center right", frameon=True)
+
+    # [0,1] Silueta media (↑) + % puntos negativos (↓)
+    ax1 = axes[0, 1]
+    ax1.plot(k2, sub2["silhouette"], "o-", color="#2CA02C", lw=2.0, label="Silueta media (↑ mejor)")
+    ax1.axvline(chosen_k, color="#D62728", ls="--", lw=1.2, alpha=0.8)
+    ax1_r = ax1.twinx()
+    ax1_r.spines["top"].set_visible(False)
+    ax1_r.plot(k2, sub2["neg_sil_pct"], "s--", color="#D62728", lw=1.6, label="% s(i) < 0 (↓ mejor)")
+    ax1.set_title("2. Silueta media (↑ mejor) y % en disputa (↓ mejor)")
+    ax1.set_xlabel("Número de clústeres K")
+    ax1.set_ylabel("Silueta promedio (↑ mejor)", color="#2CA02C")
+    ax1_r.set_ylabel("Puntos con s(i) < 0 (%, ↓ mejor)", color="#D62728")
+    h1, l1 = ax1.get_legend_handles_labels()
+    h2, l2 = ax1_r.get_legend_handles_labels()
+    ax1.legend(h1 + h2, l1 + l2, fontsize=8, loc="upper right", frameon=True)
+
+    # [0,2] Calinski-Harabasz (↑) y Davies-Bouldin (↓)
+    ax2 = axes[0, 2]
+    ax2.plot(k2, sub2["calinski_harabasz"] / 1000.0, "o-", color="#9467BD", lw=2.0, label="Calinski-Harabasz (miles, ↑ mejor)")
+    ax2.axvline(chosen_k, color="#D62728", ls="--", lw=1.2, alpha=0.8)
+    ax2_r = ax2.twinx()
+    ax2_r.spines["top"].set_visible(False)
+    ax2_r.plot(k2, sub2["davies_bouldin"], "s--", color="#8C564B", lw=1.6, label="Davies-Bouldin (↓ mejor)")
+    ax2.set_title("3–4. Calinski-Harabasz (↑ mejor) y Davies-Bouldin (↓ mejor)")
+    ax2.set_xlabel("Número de clústeres K")
+    ax2.set_ylabel("Calinski-Harabasz (miles, ↑ mejor)", color="#9467BD")
+    ax2_r.set_ylabel("Davies-Bouldin (↓ mejor)", color="#8C564B")
+    h1, l1 = ax2.get_legend_handles_labels()
+    h2, l2 = ax2_r.get_legend_handles_labels()
+    ax2.legend(h1 + h2, l1 + l2, fontsize=8, loc="upper right", frameon=True)
+
+    # [1,0] Estadístico Gap ± sK (↑)
+    ax3 = axes[1, 0]
+    ax3.errorbar(
+        k_all,
+        crit_df["gap"],
+        yerr=crit_df["gap_sK"],
+        fmt="o-",
+        color="#1F77B4",
+        ecolor="#444444",
+        capsize=3.5,
+        lw=2.0,
+        label="Gap(K) ± s_K",
+    )
+    row_c = crit_df.loc[crit_df["K"] == chosen_k].iloc[0]
+    ax3.scatter([chosen_k], [row_c["gap"]], s=140, color="#D62728", zorder=5, label=f"Máximo + regla 1-SE: K={chosen_k}")
+    ax3.axvline(chosen_k, color="#D62728", ls="--", lw=1.2, alpha=0.8)
+    ax3.set_title("5. Estadístico Gap (↑ mayor es mejor, regla 1-SE)")
+    ax3.set_xlabel("Número de clústeres K")
+    ax3.set_ylabel("Gap(K) (↑ mejor)")
+    ax3.legend(fontsize=8.2, loc="lower right", frameon=True)
+
+    # [1,1] Estabilidad Bootstrap ARI (↑) y APN (↓)
+    ax4 = axes[1, 1]
+    ax4.errorbar(
+        k2,
+        sub2["ari_boot_mean"],
+        yerr=sub2["ari_boot_std"],
+        fmt="o-",
+        color="#2CA02C",
+        capsize=3.5,
+        lw=2.0,
+        label="ARI bootstrap (↑ mejor)",
+    )
+    ax4.axvline(chosen_k, color="#D62728", ls="--", lw=1.2, alpha=0.8)
+    ax4_r = ax4.twinx()
+    ax4_r.spines["top"].set_visible(False)
+    ax4_r.plot(k2, sub2["apn_boot"] * 100.0, "s--", color="#FF7F0E", lw=1.6, label="% no-solape APN (↓ mejor)")
+    ax4.set_title("6. Estabilidad Bootstrap: ARI (↑ mejor) y APN (↓ mejor)")
+    ax4.set_xlabel("Número de clústeres K")
+    ax4.set_ylabel("ARI promedio (↑ mejor)", color="#2CA02C")
+    ax4_r.set_ylabel("APN (% cambio etiqueta, ↓ mejor)", color="#FF7F0E")
+    h1, l1 = ax4.get_legend_handles_labels()
+    h2, l2 = ax4_r.get_legend_handles_labels()
+    ax4.legend(h1 + h2, l1 + l2, fontsize=8, loc="center right", frameon=True)
+
+    # [1,2] Criterios BIC y AIC (↓)
+    ax5 = axes[1, 2]
+    ax5.plot(k_all, crit_df["bic"] / 1000.0, "o-", color="#D62728", lw=2.0, label="BIC (miles, ↓ mejor)")
+    ax5.plot(k_all, crit_df["aic"] / 1000.0, "s--", color="#9467BD", lw=1.6, label="AIC (miles, ↓ mejor)")
+    ax5.axvline(chosen_k, color="#D62728", ls="--", lw=1.2, alpha=0.8)
+    ax5.set_title("7. Criterios BIC y AIC (↓ menor es mejor)")
+    ax5.set_xlabel("Número de clústeres K")
+    ax5.set_ylabel("Criterio de información (miles, ↓ mejor)")
+    ax5.legend(fontsize=8.2, loc="upper right", frameon=True)
+
+    for ax in axes.ravel():
+        ax.set_xticks(k_all if ax in (axes[0, 0], axes[1, 0], axes[1, 2]) else k2)
+
+    plt.tight_layout()
+    _maybe_save(fig, save_path)
+    plt.show()
+
+
+def plot_k_scatter_comparison(
+    vis_tsne2: np.ndarray,
+    k_partitions: dict[int, dict[str, Any]],
+    crit_df: pd.DataFrame,
+    save_path: Path | None = None,
+) -> None:
+    """Grilla 2x2 de scatter t-SNE 2D para K=2, 3, 4 y 5 con métricas de calidad (↑/↓)."""
+    ks = sorted(k_partitions.keys())
+    fig, axes = plt.subplots(2, 2, figsize=(15.8, 10.6))
+    crit_map = crit_df.set_index("K")
+
+    for ax, k in zip(axes.ravel(), ks):
+        part = k_partitions[k]
+        lbl = part["labels_vis"]
+        sil = float(part["sil_mean"])
+        neg = float(part["neg_pct"])
+        ari = float(crit_map.loc[k, "ari_boot_mean"])
+        for cid in range(k):
+            mask = lbl == cid
+            ax.scatter(
+                vis_tsne2[mask, 0],
+                vis_tsne2[mask, 1],
+                s=11,
+                alpha=0.58,
+                color=CLUSTER_PALETTE[cid % len(CLUSTER_PALETTE)],
+                label=f"C{cid}",
+            )
+        ax.set_title(f"K = {k} | Sil (↑)={sil:.3f} | s<0 (↓)={neg:.1f}% | ARI (↑)={ari:.3f}")
+        ax.set_xlabel("t-SNE 1")
+        ax.set_ylabel("t-SNE 2")
+        ax.legend(fontsize=8.0, markerscale=1.4, loc="upper left", ncol=2, frameon=True)
+
+    fig.suptitle(
+        "Comparativa visual por scatter t-SNE 2D (Mkt_3D) según K — ↑ Silueta/ARI mejor, ↓ % s<0 mejor",
+        y=1.01,
+        fontweight="bold",
+    )
+    plt.tight_layout()
+    _maybe_save(fig, save_path)
+    plt.show()
+
+
+def _draw_silhouette_bars(
+    ax: plt.Axes,
+    sample_vals: np.ndarray,
+    sample_labels: np.ndarray,
+    title: str,
+    palette: list[str],
+) -> None:
+    y_lower = 10
+    uniq = sorted(np.unique(sample_labels))
+    for i, cid in enumerate(uniq):
+        vals = np.sort(sample_vals[sample_labels == cid])
+        size_c = len(vals)
+        y_upper = y_lower + size_c
+        color = palette[i % len(palette)]
+        ax.fill_betweenx(np.arange(y_lower, y_upper), 0, vals, facecolor=color, edgecolor=color, alpha=0.82)
+        ax.text(-0.04, y_lower + 0.5 * size_c, f"C{cid}", fontsize=8.5, weight="bold", va="center", ha="right")
+        y_lower = y_upper + 12
+    mean_s = float(np.mean(sample_vals))
+    neg_pct = float(100.0 * np.mean(sample_vals < 0.0))
+    ax.axvline(mean_s, color="#222222", ls="--", lw=1.4, label=f"Media (↑) = {mean_s:.3f} | s<0 (↓): {neg_pct:.1f}%")
+    ax.axvline(0.0, color="#999999", ls=":", lw=1.0)
+    ax.set_xlim(-0.22, 0.72)
+    ax.set_ylim(0, y_lower)
+    ax.set_yticks([])
+    ax.set_title(title)
+    ax.set_xlabel("Coeficiente de silueta s(i) (↑ más cerca de 1 es mejor)")
+    ax.legend(fontsize=8.5, loc="lower right", frameon=True)
+
+
+def plot_silhouette_and_projections(
+    sil_k4_vals: np.ndarray,
+    sil_k4_labels: np.ndarray,
+    sil_k5_vals: np.ndarray,
+    sil_k5_labels: np.ndarray,
+    x_vis_mkt: pd.DataFrame,
+    vis_labels: np.ndarray,
+    id_to_label: dict[int, str],
+    save_path: Path | None = None,
+) -> None:
+    """Grilla 2x2: silueta K=4 vs K=5 y planos reales Mkt_3D donde sí se separan C0/C1 y C2/C3."""
+    fig, axes = plt.subplots(2, 2, figsize=(16.0, 11.0))
+
+    _draw_silhouette_bars(
+        axes[0, 0],
+        sil_k4_vals,
+        sil_k4_labels,
+        "Silueta K = 4 (media ↑ = 0,294 | s<0 ↓ = 5,9%)",
+        CLUSTER_PALETTE,
+    )
+    _draw_silhouette_bars(
+        axes[0, 1],
+        sil_k5_vals,
+        sil_k5_labels,
+        "Silueta K = 5 elegido (media ↑ = 0,315 | s<0 ↓ = 2,6%)",
+        CLUSTER_PALETTE,
+    )
+
+    handles = []
+    labels = []
+    for ax, xcol, ycol, ttl, xl, yl in [
+        (
+            axes[1, 0],
+            "log_center_z",
+            "log_metro_z",
+            "Plano centro vs metro (K = 5): separa C0 y C1",
+            "log_center_z (cerca del centro ← → lejos)",
+            "log_metro_z (metro inmediato ↓ ↑ lejos)",
+        ),
+        (
+            axes[1, 1],
+            "log_center_z",
+            "log_area_z",
+            "Plano centro vs área (K = 5): separa C2 y C3",
+            "log_center_z (cerca del centro ← → lejos)",
+            "log_area_z (compacto ↓ ↑ amplio)",
+        ),
+    ]:
+        for cid in sorted(id_to_label):
+            mask = vis_labels == cid
+            sc = ax.scatter(
+                x_vis_mkt.loc[mask, xcol],
+                x_vis_mkt.loc[mask, ycol],
+                s=11,
+                alpha=0.55,
+                color=CLUSTER_PALETTE[cid % len(CLUSTER_PALETTE)],
+                label=f"{cid}: {id_to_label[cid]}",
+            )
+            if ax is axes[1, 0]:
+                handles.append(sc)
+                labels.append(f"{cid}: {id_to_label[cid]}")
+        ax.set_title(ttl)
+        ax.set_xlabel(xl)
+        ax.set_ylabel(yl)
+
+    fig.legend(
+        handles,
+        labels,
+        loc="lower center",
+        ncol=3,
+        fontsize=8.8,
+        markerscale=1.5,
+        frameon=True,
+        bbox_to_anchor=(0.5, -0.01),
+    )
+    plt.tight_layout(rect=[0.0, 0.06, 1.0, 1.0])
+    _maybe_save(fig, save_path)
+    plt.show()
+
+
+def plot_gis_density_vs_market(
+    train_clustered: pd.DataFrame,
+    gis_res: dict[str, Any],
+    algo_df: pd.DataFrame,
+    id_to_label: dict[int, str],
+    save_path: Path | None = None,
+) -> None:
+    """Grilla 2x2: k-distance Haversine, mapa GIS DBSCAN, mapa K-Means y distancias/algoritmos."""
+    fig, axes = plt.subplots(2, 2, figsize=(16.2, 10.8))
+
+    # [0,0] k-distance (min_samples vecinos) en km
+    kd = gis_res["kdist_km"]
+    eps_km = float(gis_res["chosen_eps_km"])
+    ms = int(gis_res["min_samples_dbscan"])
+    axes[0, 0].plot(np.arange(len(kd)), kd, color="#1F77B4", lw=1.8)
+    axes[0, 0].axhline(eps_km, color="#D62728", ls="--", lw=1.3, label=f"eps elegido = {eps_km:.2f} km")
+    axes[0, 0].set_ylim(0, min(6.0, float(np.quantile(kd, 0.995)) * 1.15))
+    axes[0, 0].set_title(f"Gráfico k-distance (k={ms}, Haversine) — buscar codo para eps")
+    axes[0, 0].set_xlabel("Observaciones ordenadas de train")
+    axes[0, 0].set_ylabel(f"Distancia al {ms}.º vecino (km)")
+    axes[0, 0].legend(fontsize=8.5, loc="upper left", frameon=True)
+
+    # [0,1] Mapa GIS DBSCAN (núcleo continuo central vs enclaves periféricos vs ruido)
+    vis = train_clustered.sample(min(8000, len(train_clustered)), random_state=42).copy()
+    noise_pct = float(100.0 * (gis_res["dbscan_train_labels"] == -1).mean())
+    zone_palette = [
+        ("Núcleo Continuo Central (MKAD)", "#4C78A8", "Núcleo Continuo Central (MKAD)"),
+        ("Enclaves periféricos (DBSCAN)", "#2CA02C", "Enclaves periféricos (DBSCAN)"),
+        ("Ruido espacial (-1)", "#888888", f"Ruido espacial (-1, {noise_pct:.1f}%)"),
+    ]
+    for zkey, zcol, zlbl in zone_palette:
+        sub = vis[vis["cluster_gis_zone"] == zkey]
+        if len(sub) > 0:
+            axes[0, 1].scatter(sub["lon"], sub["lat"], s=10, alpha=0.58, color=zcol, label=zlbl)
+    axes[0, 1].set_title(f"Densidad espacial GIS: DBSCAN (eps={eps_km:.2f} km, Haversine)")
+    axes[0, 1].set_xlabel("longitud")
+    axes[0, 1].set_ylabel("latitud")
+    axes[0, 1].legend(fontsize=7.8, markerscale=1.4, loc="lower left", frameon=True)
+
+    # [1,0] Mapa de Moscú por los 5 segmentos de mercado
+    for cid in sorted(id_to_label):
+        sub = vis[vis["cluster_market_id"] == cid]
+        axes[1, 0].scatter(
+            sub["lon"],
+            sub["lat"],
+            s=10,
+            alpha=0.58,
+            color=CLUSTER_PALETTE[cid % len(CLUSTER_PALETTE)],
+            label=f"{cid}: {id_to_label[cid]}",
+        )
+    axes[1, 0].set_title("Mapa geográfico de los 5 segmentos (Mkt_3D)")
+    axes[1, 0].set_xlabel("longitud")
+    axes[1, 0].set_ylabel("latitud")
+    axes[1, 0].legend(fontsize=7.8, markerscale=1.4, loc="lower left", frameon=True)
+
+    # [1,1] Comparativa de algoritmos y métricas de distancia
+    y = np.arange(len(algo_df))
+    h = 0.36
+    axes[1, 1].barh(y - h / 2, algo_df["silueta_euclidea_mkt"], height=h, color="steelblue", label="Silueta euclídea (↑ mejor)")
+    axes[1, 1].barh(y + h / 2, algo_df["ARI_vs_KMeans"], height=h, color="#FF7F0E", alpha=0.88, label="ARI vs K-Means++ (↑ mayor concordancia)")
+    for idx, row in algo_df.iterrows():
+        axes[1, 1].text(float(row["silueta_euclidea_mkt"]) + 0.015, idx - h / 2, f"{row['silueta_euclidea_mkt']:.3f}", va="center", fontsize=8)
+        axes[1, 1].text(float(row["ARI_vs_KMeans"]) + 0.015, idx + h / 2, f"{row['ARI_vs_KMeans']:.3f}", va="center", fontsize=8)
+    axes[1, 1].set_yticks(y)
+    axes[1, 1].set_yticklabels(algo_df["algoritmo_metrica"], fontsize=8.5)
+    axes[1, 1].set_xlim(0, 1.15)
+    axes[1, 1].invert_yaxis()
+    axes[1, 1].set_title("Comparativa de distancias y algoritmos (K = 5) (↑ mayor es mejor)")
+    axes[1, 1].set_xlabel("Puntaje [0, 1] (↑ mayor es mejor)")
+    axes[1, 1].legend(fontsize=8.2, loc="lower right", frameon=True)
+
+    plt.tight_layout()
+    _maybe_save(fig, save_path)
+    plt.show()
+
+
+def plot_cluster_profiles_and_test(
+    train_clustered: pd.DataFrame,
+    test_clustered: pd.DataFrame,
+    profile_train: pd.DataFrame,
+    id_to_label: dict[int, str],
+    save_path: Path | None = None,
+) -> None:
+    """Grilla 1x3: renta train vs test por clúster, centros reales y mezcla de macro-regiones."""
+    fig, axes = plt.subplots(1, 3, figsize=(18.5, 5.4))
+
+    # Panel 1: Boxplot de renta (miles RUB, escala log) en train vs test por segmento
+    comb = pd.concat(
+        [
+            train_clustered[["cluster_market_id", "monthly_rent_rub"]].assign(split="train"),
+            test_clustered[["cluster_market_id", "monthly_rent_rub"]].assign(split="test"),
+        ],
+        axis=0,
+    )
+    comb["rent_k"] = comb["monthly_rent_rub"] / 1000.0
+    sns.boxplot(
+        data=comb,
+        x="cluster_market_id",
+        y="rent_k",
+        hue="split",
+        ax=axes[0],
+        palette={"train": "#4C78A8", "test": "#FF7F0E"},
+        showfliers=False,
+    )
+    axes[0].set_yscale("log")
+    axes[0].set_title("Renta por segmento: train vs test (solapamiento = mejor generalización)")
+    axes[0].set_xlabel("ID de segmento (0=más caro ... 4=periferia)")
+    axes[0].set_ylabel("Alquiler mensual (miles RUB, escala log)")
+    axes[0].legend(fontsize=8.5, frameon=True)
+
+    # Panel 2: Centros de negocio (to_center vs total_area)
+    ann_offsets = {
+        0: (-6, 26),
+        1: (15, -6),
+        2: (16, 0),
+        3: (16, 0),
+        4: (0, 22),
+    }
+    for _, row in profile_train.iterrows():
+        cid = int(row["cluster_id"])
+        cx = float(row["to_center_mediana_km"])
+        cy = float(row["area_mediana_m2"])
+        axes[1].scatter(
+            cx,
+            cy,
+            s=max(120.0, float(row["pct"]) * 24.0),
+            color=CLUSTER_PALETTE[cid % len(CLUSTER_PALETTE)],
+            alpha=0.88,
+            edgecolors="#222222",
+            lw=1.2,
+            label=f"{cid}: {row['segmento_negocio']}",
+        )
+        dx, dy = ann_offsets.get(cid, (12, 8))
+        axes[1].annotate(
+            f"C{cid}: {row['renta_mediana_rub']/1000.0:.1f}k RUB\n({row['metro_mediana_min']:.0f} min metro)",
+            xy=(cx, cy),
+            xytext=(dx, dy),
+            textcoords="offset points",
+            fontsize=8.0,
+            ha="left" if dx > 0 else ("center" if dx == 0 else "left"),
+            va="center",
+            bbox={"boxstyle": "round,pad=0.18", "fc": "white", "ec": "#bbbbbb", "alpha": 0.90, "lw": 0.6},
+            arrowprops={"arrowstyle": "-", "color": "#888888", "lw": 0.7} if abs(dy) > 15 else None,
+        )
+    axes[1].set_xlim(0, float(profile_train["to_center_mediana_km"].max()) * 1.24)
+    axes[1].set_ylim(float(profile_train["area_mediana_m2"].min()) - 3.5, float(profile_train["area_mediana_m2"].max()) + 4.5)
+    axes[1].set_title("Mapa de segmentos (distancia centro vs superficie)")
+    axes[1].set_xlabel("Mediana distancia al centro (km)")
+    axes[1].set_ylabel("Mediana superficie total (m²)")
+
+    # Panel 3: Composición de macro_region (%) dentro de cada segmento
+    ct = pd.crosstab(train_clustered["cluster_market_id"], train_clustered["macro_region"], normalize="index") * 100.0
+    left = np.zeros(len(ct))
+    y = np.arange(len(ct))
+    for reg, col_c in MACRO_PALETTE.items():
+        vals = ct[reg].to_numpy() if reg in ct.columns else np.zeros(len(ct))
+        axes[2].barh(y, vals, left=left, color=col_c, alpha=0.88, label=reg)
+        left += vals
+    axes[2].set_yticks(y)
+    axes[2].set_yticklabels([f"{cid}: {id_to_label[cid]}" for cid in ct.index], fontsize=8.5)
+    axes[2].set_xlim(0, 100)
+    axes[2].invert_yaxis()
+    axes[2].set_title("Composición geográfica dentro de cada segmento")
+    axes[2].set_xlabel("Porcentaje de avisos en train (%)")
+    axes[2].legend(fontsize=7.8, loc="lower right", frameon=True)
 
     plt.tight_layout()
     _maybe_save(fig, save_path)
