@@ -1,0 +1,28 @@
+[project]
+name = "analisis-de-datos-tercer-parcial"
+version = "0.1.0"
+description = "Tercer Parcial — Introducción al Análisis de Datos (UTN-FRT): Mercado Inmobiliario de Moscú (foco en alquiler)."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "numpy>=1.26,<3",
+    "pandas>=2.2,<4",
+    "scipy>=1.13",
+    "statsmodels>=0.14",
+    "matplotlib>=3.9",
+    "seaborn>=0.13",
+    "scikit-learn>=1.5",
+    "umap-learn>=0.5.7",
+    "xgboost>=2.1",
+    "mlflow>=2.18",
+    "python-dotenv>=1.0",
+    "ipykernel>=6.29",
+    "jupyterlab>=4.2",
+    "nbformat>=5.10",
+    "nbconvert>=7.16",
+    "pytest>=8.3",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

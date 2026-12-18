@@ -1,0 +1,25 @@
+# Credenciales y configuracion local
+.env
+.env.*
+!.env.example
+
+# Entorno virtual
+.venv/
+venv/
+
+# Python y Jupyter
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+.DS_Store
+
+# Tracking MLflow local
+mlruns/
+mlartifacts/
+mlflow.db
+
+# Artefactos procesados y figuras generadas (regenerables)
+data/processed/*.csv
+data/processed/*.parquet
+reports/figures/*.png

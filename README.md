@@ -1,5 +1,7 @@
 # Tercer Parcial — Introducción al Análisis de Datos
 
+Análisis integral del mercado inmobiliario de Moscú siguiendo el ciclo de vida **TDSP** (análisis exploratorio de datos, limpieza en 3 pasos, ingeniería de características, **clustering y segmentación**, **regresión lineal con selección y regularización**, **clasificación**, **métodos de remuestreo** y seguimiento con **MLflow**).
+
 ## Datos institucionales
 
 - **Universidad:** Universidad Tecnológica Nacional — Facultad Regional Tucumán (UTN-FRT).
@@ -8,3 +10,63 @@
 - **Integrantes:**
   - Longhino, Matías.
   - Montilla, Tomas.
+
+## Alcance actual
+
+El repositorio conserva los 5 archivos CSV crudos del mercado inmobiliario de Moscú en `data/` (`rentals.csv`, `district_prices_monthly.csv`, `metro_stations.csv`, `secondary_market.csv`, `new_builds.csv`) para permitir análisis futuros de otros segmentos si hiciera falta. **El flujo implementado y activo está enfocado en `alquiler/`** (`rentals.csv` + tablas de contexto `district_prices_monthly.csv` y `metro_stations.csv`).
+
+## Estructura del repositorio
+
+```text
+analisis-de-datos-tercer-parcial/
+├── README.md
+├── pyproject.toml
+├── requirements.txt
+├── .env.example
+├── .gitignore
+├── data/                         # CSVs crudos (sin processed copiados)
+│   ├── rentals.csv
+│   ├── district_prices_monthly.csv
+│   ├── metro_stations.csv
+│   ├── secondary_market.csv
+│   ├── new_builds.csv
+│   └── processed/                # Artefactos derivados regenerables
+├── src/                          # Módulos Python reutilizables y testeables
+│   ├── config.py
+│   ├── data.py
+│   ├── eda.py
+│   └── plots.py
+├── alquiler/                     # Notebooks del flujo de Alquiler
+│   └── 01_EDA.ipynb              # Análisis exploratorio de datos (EDA) y proyecciones 2D
+├── reports/figures/              # Figuras generadas por los notebooks
+└── tests/                        # Pruebas automatizadas sobre src/
+```
+
+## Estado actual (`alquiler/`)
+
+- **Implementado:** [alquiler/01_EDA.ipynb](alquiler/01_EDA.ipynb) — diccionario de datos, auditoría de calidad y consistencia histórica de `building_type`, análisis univariado, análisis bivariado con Pearson y Spearman, análisis multivariado (VIF, panel geoespacial de 4 vistas por valor/régimen/metro/`okrug` e interacción multifactorial) y proyecciones 2D (`PCA` y `t-SNE`) para diagnosticar espacios candidatos a clustering.
+- **Próximas etapas (hoja de ruta):** Limpieza en 3 pasos, Feature Engineering, Clustering y Segmentación, Regresión/Regularización (incl. regresión por segmento), Clasificación y evaluación final con MLflow.
+
+## Configuración del entorno Python
+
+Requiere `uv` (o Python 3.12+):
+
+```bash
+uv venv --python 3.12 .venv
+uv pip install --python .venv/bin/python -r requirements.txt
+.venv/bin/python -m ipykernel install --user --name ad-tercer-parcial --display-name "Python (.venv ad-tercer-parcial)"
+```
+
+Para ejecutar las pruebas y re-ejecutar el EDA completo desde terminal:
+
+```bash
+.venv/bin/pytest -v
+.venv/bin/jupyter nbconvert --to notebook --execute --inplace alquiler/01_EDA.ipynb
+```
+
+Para habilitar tracking remoto en DagsHub (opcional; por defecto MLflow guarda en `./mlruns` local):
+
+```bash
+cp .env.example .env
+# Completar MLFLOW_TRACKING_URI y DAGSHUB_USER_TOKEN
+```
