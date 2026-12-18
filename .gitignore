@@ -22,4 +22,5 @@ mlflow.db
 # Artefactos procesados y figuras generadas (regenerables)
 data/processed/*.csv
 data/processed/*.parquet
+data/processed/*.json
 reports/figures/*.png

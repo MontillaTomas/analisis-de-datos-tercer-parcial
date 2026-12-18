@@ -507,3 +507,114 @@ def plot_cleaning_diagnostics(
     plt.tight_layout()
     _maybe_save(fig, save_path)
     plt.show()
+
+
+def plot_fe_transformations(
+    univar_forms: pd.DataFrame,
+    step_df: pd.DataFrame,
+    prog_df: pd.DataFrame,
+    save_path: Path | None = None,
+) -> None:
+    """Visualiza reducción de skew, saltos no uniformes de ordinales y CV RMSE (±1 SE) + BIC por bloque."""
+    fig, axes = plt.subplots(1, 3, figsize=(18.5, 5.2))
+
+    # Panel 1: Comparativa de skew cruda vs log1p vs sqrt
+    vars_list = list(univar_forms["variable"])
+    x = np.arange(len(vars_list))
+    w = 0.25
+    for idx, (col, label, col_c) in enumerate(
+        [("skew_cruda", "cruda", "#d62728"), ("skew_log1p", "log1p", "#1f77b4"), ("skew_sqrt", "sqrt", "#2ca02c")]
+    ):
+        axes[0].bar(x + (idx - 1) * w, univar_forms[col], width=w, color=col_c, alpha=0.88, label=label)
+    axes[0].axhline(0.0, color="#333333", lw=0.9)
+    axes[0].axhspan(-0.5, 0.5, color="#e8f5e9", alpha=0.45, zorder=0, label="zona simétrica [-0.5, 0.5]")
+    axes[0].set_xticks(x)
+    axes[0].set_xticklabels(["total_area", "to_center_km", "metro_dist_min"])
+    axes[0].set_ylim(-0.68, 2.75)
+    axes[0].set_title("Asimetría (skew) por forma funcional")
+    axes[0].set_ylabel("skewness en train")
+    axes[0].legend(fontsize=8, loc="upper left", ncol=2, frameon=True)
+
+    # Panel 2: Saltos consecutivos de log_rent en rooms y renovation
+    jumps = step_df.dropna(subset=["salto_vs_anterior"]).copy()
+    jumps["etiqueta"] = jumps["variable"] + ": " + jumps["nivel"]
+    pal = ["steelblue" if v == "rooms" else "#ff7f0e" for v in jumps["variable"]]
+    yb = np.arange(len(jumps))
+    bars = axes[1].barh(yb, jumps["salto_vs_anterior"], color=pal, alpha=0.88)
+    for bar, val in zip(bars, jumps["salto_vs_anterior"]):
+        axes[1].text(val + 0.004, bar.get_y() + bar.get_height() / 2, f"+{val:.3f}", va="center", fontsize=8.5)
+    axes[1].set_yticks(yb)
+    axes[1].set_yticklabels(jumps["etiqueta"])
+    axes[1].set_xlim(0, float(jumps["salto_vs_anterior"].max()) * 1.25)
+    axes[1].invert_yaxis()
+    axes[1].set_title("Saltos desiguales de log_rent entre niveles")
+    axes[1].set_xlabel("Δ media de log_rent vs nivel previo")
+
+    # Panel 3: Diagnóstico de error CV (± 1 SE) y BIC por bloque candidato
+    short_labels = ["Núcleo (p=38)", "+ Estructura (p=40)", "+ Temporal (p=43)", "+ Contexto (p=45)"]
+    yp = np.arange(len(prog_df))
+    rmses = prog_df["CV_RMSE"].to_numpy()
+    ses = prog_df["CV_RMSE_SE"].to_numpy()
+    bics = prog_df["BIC"].to_numpy()
+    min_idx = int(np.argmin(rmses))
+    one_se_limit = float(rmses[min_idx] + ses[min_idx])
+
+    pbars = axes[2].barh(yp, rmses, xerr=ses, color="#2ca02c", alpha=0.82, capsize=4, ecolor="#111111")
+    axes[2].axvline(one_se_limit, color="#d62728", ls="--", lw=1.2, label=f"Límite +1 SE ({one_se_limit:.4f})")
+    xmin = float(rmses.min()) - 0.008
+    xmax = float(rmses.max()) + 0.0155
+    axes[2].set_xlim(xmin, xmax)
+    for bar, val, se, bic in zip(pbars, rmses, ses, bics):
+        axes[2].text(
+            val + se + 0.0007,
+            bar.get_y() + bar.get_height() / 2,
+            f"{val:.4f} | BIC {bic:,.0f}",
+            va="center",
+            fontsize=8.2,
+        )
+    axes[2].set_yticks(yp)
+    axes[2].set_yticklabels(short_labels)
+    axes[2].invert_yaxis()
+    axes[2].set_title("Error CV (± 1 SE) y BIC por bloque del pool")
+    axes[2].set_xlabel("CV RMSE en log_rent (5-fold)")
+    axes[2].legend(fontsize=8.2, loc="lower right", frameon=True)
+
+    plt.tight_layout()
+    _maybe_save(fig, save_path)
+    plt.show()
+
+
+def plot_fe_selection_vif(
+    vifs: pd.Series, train_df: pd.DataFrame, save_path: Path | None = None
+) -> None:
+    """Visualiza el VIF máximo tras Selection y la colinealidad exacta de proxies distritales."""
+    fig, axes = plt.subplots(1, 2, figsize=(15.5, 5.2))
+
+    # Panel 1: Top 15 VIF en FEATURES_SUPERVISED
+    top_v = vifs.head(15)
+    yv = np.arange(len(top_v))
+    bars = axes[0].barh(yv, top_v.to_numpy(), color="steelblue", alpha=0.88)
+    for bar, val in zip(bars, top_v.to_numpy()):
+        axes[0].text(val + 0.08, bar.get_y() + bar.get_height() / 2, f"{val:.2f}", va="center", fontsize=8)
+    axes[0].axvline(5.0, color="#ff7f0e", ls="--", lw=1.2, label="Umbral referencia VIF = 5")
+    axes[0].set_yticks(yv)
+    axes[0].set_yticklabels(top_v.index, fontsize=8.5)
+    axes[0].set_xlim(0, max(5.6, float(top_v.max()) * 1.18))
+    axes[0].invert_yaxis()
+    axes[0].set_title("Top 15 VIF de la matriz supervisada (train)")
+    axes[0].set_xlabel("VIF")
+    axes[0].legend(fontsize=8.5, loc="lower right", frameon=True)
+
+    # Panel 2: Proxy exacto secondary_price_per_sqm vs rental_price_per_sqm_monthly
+    sample_p = train_df.sample(min(3000, len(train_df)), random_state=42)
+    x_v = sample_p["rental_price_per_sqm_monthly"]
+    y_v = sample_p["secondary_price_per_sqm"] / 1000.0
+    axes[1].scatter(x_v, y_v, s=12, alpha=0.5, color="#d62728")
+    r_val = float(train_df["secondary_price_per_sqm"].corr(train_df["rental_price_per_sqm_monthly"]))
+    axes[1].set_title(f"Proxy distrital exacto: secondary ≈ 240 × rental (r = {r_val:.6f})")
+    axes[1].set_xlabel("rental_price_per_sqm_monthly (RUB/m²)")
+    axes[1].set_ylabel("secondary_price_per_sqm (miles RUB/m²)")
+
+    plt.tight_layout()
+    _maybe_save(fig, save_path)
+    plt.show()

@@ -36,10 +36,12 @@ analisis-de-datos-tercer-parcial/
 │   ├── config.py
 │   ├── data.py
 │   ├── eda.py
+│   ├── features.py
 │   └── plots.py
 ├── alquiler/                     # Notebooks del flujo de Alquiler
 │   ├── 01_EDA.ipynb              # Análisis exploratorio de datos (EDA) y proyecciones 2D
-│   └── 02_Limpieza.ipynb         # Limpieza en 3 pasos y exportación anti-fuga (train/test)
+│   ├── 02_Limpieza.ipynb         # Limpieza en 3 pasos y exportación anti-fuga (train/test)
+│   └── 03_Feature_Engineering.ipynb  # Extraction, Transformation y Selection anti-fuga
 ├── reports/figures/              # Figuras generadas por los notebooks
 └── tests/                        # Pruebas automatizadas sobre src/
 ```
@@ -48,7 +50,8 @@ analisis-de-datos-tercer-parcial/
 
 - **Implementado — [alquiler/01_EDA.ipynb](alquiler/01_EDA.ipynb):** diccionario de datos, auditoría de calidad y consistencia histórica de `building_type`, análisis univariado, análisis bivariado con Pearson y Spearman, análisis multivariado (VIF, panel geoespacial de 4 vistas por valor/régimen/metro/`okrug` e interacción multifactorial) y proyecciones 2D (`PCA` y `t-SNE`) para diagnosticar espacios candidatos a clustering.
 - **Implementado — [alquiler/02_Limpieza.ipynb](alquiler/02_Limpieza.ipynb):** pipeline automatizado en [src/cleaning.py](src/cleaning.py) en 3 pasos (Encontrar, Refregar, Enjuagar y repetir): remoción de fuga (`rent_per_sqm`), conservación sin flag de las 339 unidades pre-entrega, tipado estricto + `log_rent`, joins de contexto verificados (`20.000 -> 20.000`), diagnóstico de extremos por régimen sin recorte, split `80/20` estratificado por `okrug` (`16.000 train / 4.000 test`) con preprocesadores ajustados solo en `train`, y exportación en `data/processed/`.
-- **Próximas etapas (hoja de ruta):** Feature Engineering, Clustering y Segmentación, Regresión/Regularización (incl. regresión por segmento), Clasificación y evaluación final con MLflow.
+- **Implementado — [alquiler/03_Feature_Engineering.ipynb](alquiler/03_Feature_Engineering.ipynb):** pipeline en [src/features.py](src/features.py) (`Extraction -> Transformation -> Selection`): extracción determinista (`log_area`, `log_center`, `log_metro`, `floor_ratio`, `building_age_at_post`, `year_posted`, `month_sin`/`month_cos`, `station_age`), auditoría de proxies distritales ($r = 1{,}0000$ en `secondary_price_per_sqm`), codificación `One-Hot k−1`, estandarización y discretización (`rent_segment`) ajustadas solo en `train`, diagnóstico por bloques con `CV RMSE ± 1 SE`, `BIC` y `VIF` (`max VIF = 4,99`) y exportación del *pool* candidato depurado (`rentals_train_fe.csv`, `rentals_test_fe.csv`, `features_manifest.json` con `FEATURES_SUPERVISED` `p = 45`, `FEATURES_CORE_38` y `CLUSTER_FEATURES_A/B`), dejando la selección parsimoniosa y regularización para el modelado supervisado.
+- **Próximas etapas (hoja de ruta):** Clustering y Segmentación, Regresión/Regularización (incl. regresión por segmento), Clasificación y evaluación final con MLflow.
 
 ## Configuración del entorno Python
 
@@ -64,7 +67,7 @@ Para ejecutar las pruebas y re-ejecutar los notebooks desde terminal:
 
 ```bash
 .venv/bin/pytest -v
-.venv/bin/jupyter nbconvert --to notebook --execute --inplace alquiler/01_EDA.ipynb alquiler/02_Limpieza.ipynb
+.venv/bin/jupyter nbconvert --to notebook --execute --inplace alquiler/01_EDA.ipynb alquiler/02_Limpieza.ipynb alquiler/03_Feature_Engineering.ipynb
 ```
 
 Para habilitar tracking remoto en DagsHub (opcional; por defecto MLflow guarda en `./mlruns` local):
