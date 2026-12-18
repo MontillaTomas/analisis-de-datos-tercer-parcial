@@ -32,20 +32,23 @@ analisis-de-datos-tercer-parcial/
 │   ├── new_builds.csv
 │   └── processed/                # Artefactos derivados regenerables
 ├── src/                          # Módulos Python reutilizables y testeables
+│   ├── cleaning.py
 │   ├── config.py
 │   ├── data.py
 │   ├── eda.py
 │   └── plots.py
 ├── alquiler/                     # Notebooks del flujo de Alquiler
-│   └── 01_EDA.ipynb              # Análisis exploratorio de datos (EDA) y proyecciones 2D
+│   ├── 01_EDA.ipynb              # Análisis exploratorio de datos (EDA) y proyecciones 2D
+│   └── 02_Limpieza.ipynb         # Limpieza en 3 pasos y exportación anti-fuga (train/test)
 ├── reports/figures/              # Figuras generadas por los notebooks
 └── tests/                        # Pruebas automatizadas sobre src/
 ```
 
 ## Estado actual (`alquiler/`)
 
-- **Implementado:** [alquiler/01_EDA.ipynb](alquiler/01_EDA.ipynb) — diccionario de datos, auditoría de calidad y consistencia histórica de `building_type`, análisis univariado, análisis bivariado con Pearson y Spearman, análisis multivariado (VIF, panel geoespacial de 4 vistas por valor/régimen/metro/`okrug` e interacción multifactorial) y proyecciones 2D (`PCA` y `t-SNE`) para diagnosticar espacios candidatos a clustering.
-- **Próximas etapas (hoja de ruta):** Limpieza en 3 pasos, Feature Engineering, Clustering y Segmentación, Regresión/Regularización (incl. regresión por segmento), Clasificación y evaluación final con MLflow.
+- **Implementado — [alquiler/01_EDA.ipynb](alquiler/01_EDA.ipynb):** diccionario de datos, auditoría de calidad y consistencia histórica de `building_type`, análisis univariado, análisis bivariado con Pearson y Spearman, análisis multivariado (VIF, panel geoespacial de 4 vistas por valor/régimen/metro/`okrug` e interacción multifactorial) y proyecciones 2D (`PCA` y `t-SNE`) para diagnosticar espacios candidatos a clustering.
+- **Implementado — [alquiler/02_Limpieza.ipynb](alquiler/02_Limpieza.ipynb):** pipeline automatizado en [src/cleaning.py](src/cleaning.py) en 3 pasos (Encontrar, Refregar, Enjuagar y repetir): remoción de fuga (`rent_per_sqm`), conservación sin flag de las 339 unidades pre-entrega, tipado estricto + `log_rent`, joins de contexto verificados (`20.000 -> 20.000`), diagnóstico de extremos por régimen sin recorte, split `80/20` estratificado por `okrug` (`16.000 train / 4.000 test`) con preprocesadores ajustados solo en `train`, y exportación en `data/processed/`.
+- **Próximas etapas (hoja de ruta):** Feature Engineering, Clustering y Segmentación, Regresión/Regularización (incl. regresión por segmento), Clasificación y evaluación final con MLflow.
 
 ## Configuración del entorno Python
 
@@ -57,11 +60,11 @@ uv pip install --python .venv/bin/python -r requirements.txt
 .venv/bin/python -m ipykernel install --user --name ad-tercer-parcial --display-name "Python (.venv ad-tercer-parcial)"
 ```
 
-Para ejecutar las pruebas y re-ejecutar el EDA completo desde terminal:
+Para ejecutar las pruebas y re-ejecutar los notebooks desde terminal:
 
 ```bash
 .venv/bin/pytest -v
-.venv/bin/jupyter nbconvert --to notebook --execute --inplace alquiler/01_EDA.ipynb
+.venv/bin/jupyter nbconvert --to notebook --execute --inplace alquiler/01_EDA.ipynb alquiler/02_Limpieza.ipynb
 ```
 
 Para habilitar tracking remoto en DagsHub (opcional; por defecto MLflow guarda en `./mlruns` local):

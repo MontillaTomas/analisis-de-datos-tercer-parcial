@@ -445,3 +445,65 @@ def plot_2d_embeddings_panel(
     plt.tight_layout()
     _maybe_save(fig, save_path)
     plt.show()
+
+
+def plot_cleaning_diagnostics(
+    clean_df: pd.DataFrame,
+    train_df: pd.DataFrame,
+    test_df: pd.DataFrame,
+    target: str,
+    log_target: str,
+    save_path: Path | None = None,
+) -> None:
+    """Visualiza extremos por macro-región y equilibrio de estratificación train vs test."""
+    fig, axes = plt.subplots(1, 3, figsize=(17.5, 5.2))
+
+    # Panel 1: Dónde viven las colas extremas (conservadas y segmentadas)
+    q99_rent = float(clean_df[target].quantile(0.99))
+    q99_metro = float(clean_df["metro_distance_min"].quantile(0.99))
+    tail_mask = (clean_df[target] >= q99_rent) | (clean_df["metro_distance_min"] >= q99_metro)
+    body = clean_df.loc[~tail_mask].sample(min(5000, int((~tail_mask).sum())), random_state=42)
+    vis = pd.concat([body, clean_df.loc[tail_mask]], axis=0)
+    for region, color in MACRO_PALETTE.items():
+        sub = vis[vis["macro_region"] == region]
+        axes[0].scatter(
+            sub["metro_distance_min"],
+            sub[target] / 1000.0,
+            s=12,
+            alpha=0.55,
+            color=color,
+            label=region,
+        )
+    axes[0].axhline(q99_rent / 1000.0, color="#333333", ls="--", lw=1.0, label="p99 alquiler")
+    axes[0].axvline(q99_metro, color="#777777", ls=":", lw=1.1, label="p99 dist. metro")
+    axes[0].set_title("Extremos por régimen (sin recorte de colas)")
+    axes[0].set_xlabel("metro_distance_min (min)")
+    axes[0].set_ylabel("alquiler mensual (miles de RUB)")
+    axes[0].legend(fontsize=8, loc="upper right", frameon=True)
+
+    # Panel 2: Proporción por okrug en train vs test
+    tr_pct = 100.0 * train_df["okrug"].value_counts(normalize=True)
+    te_pct = 100.0 * test_df["okrug"].value_counts(normalize=True)
+    ok_order = tr_pct.sort_values().index
+    y = np.arange(len(ok_order))
+    h = 0.38
+    axes[1].barh(y - h / 2, tr_pct.reindex(ok_order).to_numpy(), height=h, color="steelblue", label=f"train (n={len(train_df):,})")
+    axes[1].barh(y + h / 2, te_pct.reindex(ok_order).to_numpy(), height=h, color="#ff7f0e", alpha=0.85, label=f"test (n={len(test_df):,})")
+    axes[1].set_yticks(y)
+    axes[1].set_yticklabels(ok_order)
+    axes[1].set_xlim(left=0)
+    axes[1].set_title("Estratificación por okrug (% en train vs test)")
+    axes[1].set_xlabel("porcentaje (%)")
+    axes[1].legend(fontsize=8.5, loc="lower right", frameon=True)
+
+    # Panel 3: Distribución del target log_rent entre train y test
+    sns.kdeplot(train_df[log_target], ax=axes[2], color="steelblue", lw=2.2, label="train")
+    sns.kdeplot(test_df[log_target], ax=axes[2], color="#ff7f0e", lw=2.0, ls="--", label="test")
+    axes[2].set_title("Distribución de log_rent: train vs test")
+    axes[2].set_xlabel(log_target)
+    axes[2].set_ylabel("densidad")
+    axes[2].legend(fontsize=8.5, loc="upper right", frameon=True)
+
+    plt.tight_layout()
+    _maybe_save(fig, save_path)
+    plt.show()
