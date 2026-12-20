@@ -5,12 +5,16 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from matplotlib.colors import ListedColormap
 from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import seaborn as sns
 from scipy import stats
+
+from src.config import TARGET
 
 MACRO_PALETTE = {
     "Centro (CAO)": "#D62728",
@@ -1061,3 +1065,719 @@ def plot_cluster_profiles_and_test(
     plt.tight_layout()
     _maybe_save(fig, save_path)
     plt.show()
+
+
+# ---------------------------------------------------------------------------
+# Visualizaciones de Regresión, Selección, Regularización y Segmentación (05)
+# ---------------------------------------------------------------------------
+
+def _render_ols_diagnostics_row(
+    row_axes: np.ndarray,
+    ols_res: dict[str, Any],
+    unit_label: str,
+    title_prefix: str,
+    sample_n: int = 4000,
+    seed: int = 42,
+) -> None:
+    """Dibuja 4 diagnósticos clásicos OLS en una fila de 4 ejes."""
+    arr = ols_res["diagnostics_arrays"]
+    summ = ols_res["summary"]
+    fitted = arr["fitted"]
+    resid = arr["resid"]
+    std_resid = arr["std_resid"]
+    leverage = arr["leverage"]
+
+    rng = np.random.default_rng(seed)
+    n = len(fitted)
+    idx = rng.choice(n, size=min(sample_n, n), replace=False)
+
+    # Normalizar eje de ajustados a unidades legibles (k RUB si es crudo)
+    scale_div = 1000.0 if unit_label == "miles RUB" else 1.0
+    fit_plot = fitted / scale_div
+    res_plot = resid / scale_div
+
+    # [0] Residuales vs Valores Ajustados
+    row_axes[0].scatter(fit_plot[idx], res_plot[idx], s=8, alpha=0.28, color="#4C78A8", edgecolors="none")
+    row_axes[0].axhline(0.0, color="#E45756", linestyle="--", lw=1.4)
+    bins = np.quantile(fit_plot, np.linspace(0.02, 0.98, 15))
+    bx, by = [], []
+    for b0, b1 in zip(bins[:-1], bins[1:]):
+        m = (fit_plot >= b0) & (fit_plot <= b1)
+        if m.sum() > 20:
+            bx.append(float(np.median(fit_plot[m])))
+            by.append(float(np.median(res_plot[m])))
+    if bx:
+        row_axes[0].plot(bx, by, color="#D62728", lw=2.0, label="mediana móvil (≈ 0 ideal)")
+    row_axes[0].set_title(f"{title_prefix}: Residuales vs Ajustados (DW={summ['Durbin_Watson']:.3f}; ≈0 = mejor)", fontsize=10.5)
+    row_axes[0].set_xlabel(f"Valores ajustados ({unit_label})")
+    row_axes[0].set_ylabel(f"Residuo ({unit_label})")
+    row_axes[0].legend(fontsize=8.0, frameon=True)
+
+    # [1] QQ-Plot
+    osm, osr = stats.probplot(std_resid, dist="norm", fit=False)
+    if len(osm) > 3500:
+        keep = np.unique(
+            np.concatenate(
+                [np.arange(0, 120), np.linspace(120, len(osm) - 121, 1500, dtype=int), np.arange(len(osm) - 120, len(osm))]
+            )
+        )
+        osm_p, osr_p = osm[keep], osr[keep]
+    else:
+        osm_p, osr_p = osm, osr
+    row_axes[1].scatter(osm_p, osr_p, s=9, alpha=0.45, color="#4C78A8", edgecolors="none")
+    lim = max(abs(float(osm.min())), abs(float(osm.max())), 3.6)
+    row_axes[1].plot([-lim, lim], [-lim, lim], color="#E45756", linestyle="--", lw=1.5, label="referencia N(0,1)")
+    row_axes[1].set_title(f"{title_prefix}: QQ-Plot (Skew={summ['Skew']:.2f}, Kurt={summ['Kurtosis']:.2f}; sobre línea = mejor)", fontsize=10.5)
+    row_axes[1].set_xlabel("Cuantiles teóricos N(0,1)")
+    row_axes[1].set_ylabel("Residuos estandarizados")
+    row_axes[1].legend(fontsize=8.0, frameon=True)
+
+    # [2] Scale-Location
+    sqrt_abs = np.sqrt(np.abs(std_resid))
+    row_axes[2].scatter(fit_plot[idx], sqrt_abs[idx], s=8, alpha=0.28, color="#2CA02C", edgecolors="none")
+    sy = []
+    for b0, b1 in zip(bins[:-1], bins[1:]):
+        m = (fit_plot >= b0) & (fit_plot <= b1)
+        if m.sum() > 20:
+            sy.append(float(np.mean(sqrt_abs[m])))
+    if bx and len(sy) == len(bx):
+        row_axes[2].plot(bx, sy, color="#D62728", lw=2.0, label="tendencia media (plana = homoced.)")
+    row_axes[2].set_title(f"{title_prefix}: Scale-Location (banda plana = mejor)", fontsize=10.5)
+    row_axes[2].set_xlabel(f"Valores ajustados ({unit_label})")
+    row_axes[2].set_ylabel("√|Residuo estandarizado|")
+    row_axes[2].legend(fontsize=8.0, frameon=True)
+
+    # [3] Residuals vs Leverage
+    p_tot = float(summ["p_cols"] + 1)
+    lev_thr = 2.0 * p_tot / n
+    infl_mask = (leverage > lev_thr) | (np.abs(std_resid) > 3.0)
+    infl_score = leverage * (std_resid**2)
+    top_infl = np.argsort(infl_score)[-min(120, n):]
+    show_idx = np.unique(np.concatenate([idx, top_infl]))
+    norm_mask = ~infl_mask[show_idx]
+    high_mask = infl_mask[show_idx]
+    row_axes[3].scatter(leverage[show_idx][norm_mask], std_resid[show_idx][norm_mask], s=8, alpha=0.30, color="#4C78A8", label="regular")
+    if high_mask.any():
+        row_axes[3].scatter(
+            leverage[show_idx][high_mask],
+            std_resid[show_idx][high_mask],
+            s=13,
+            alpha=0.55,
+            color="#D62728",
+            label=f"extremo ({summ['high_leverage_pct']:.1f}% h>2p/n)",
+        )
+    row_axes[3].axhline(0.0, color="#666666", linestyle=":", lw=1.0)
+    row_axes[3].axhline(3.0, color="#888888", linestyle=":", lw=1.0)
+    row_axes[3].axhline(-3.0, color="#888888", linestyle=":", lw=1.0)
+    row_axes[3].axvline(lev_thr, color="#FF7F0E", linestyle="--", lw=1.2, label=f"2p/n={lev_thr:.4f}")
+    row_axes[3].set_title(f"{title_prefix}: Residuales vs Leverage (menor extremo = mejor)", fontsize=10.5)
+    row_axes[3].set_xlabel("Leverage h_ii (↓ menor influencia)")
+    row_axes[3].set_ylabel("Residuo estandarizado")
+    row_axes[3].legend(fontsize=8.0, frameon=True)
+
+
+def plot_ols_diagnostics_grid(
+    ols_res: dict[str, Any],
+    ols_raw_res: dict[str, Any] | None = None,
+    sample_n: int = 4000,
+    seed: int = 42,
+    save_path: Path | None = None,
+) -> None:
+    """Grilla diagnóstica OLS: compara y=RUB crudo vs y=log_rent (2x4) o solo log_rent (2x2)."""
+    if ols_raw_res is not None:
+        fig, axes = plt.subplots(2, 4, figsize=(20.5, 9.2))
+        _render_ols_diagnostics_row(axes[0], ols_raw_res, unit_label="miles RUB", title_prefix="RUB crudo", sample_n=sample_n, seed=seed)
+        _render_ols_diagnostics_row(axes[1], ols_res, unit_label="log_rent", title_prefix="log_rent", sample_n=sample_n, seed=seed)
+    else:
+        fig, axes = plt.subplots(2, 2, figsize=(15.5, 10.5))
+        _render_ols_diagnostics_row(axes.ravel(), ols_res, unit_label="log_rent", title_prefix="log_rent", sample_n=sample_n, seed=seed)
+
+    plt.tight_layout()
+    _maybe_save(fig, save_path)
+    plt.show()
+
+
+def plot_selection_methods_evolution(
+    bs_core_res: dict[str, Any],
+    sw_core_res: dict[str, Any],
+    bs_sup_res: dict[str, Any],
+    sw_blk_res: dict[str, Any],
+    sw_col_res: dict[str, Any],
+    bv_log_res: dict[str, Any],
+    save_path: Path | None = None,
+) -> None:
+    """Grilla 2x2: evolución de métodos (Forward/Backward/BSS), criterios, CV comparativo y matriz de variables."""
+    fig, axes = plt.subplots(2, 2, figsize=(16.5, 11.2))
+
+    # [0,0] Evolución paso a paso en BIC (↓) para p >= 12
+    ax0 = axes[0, 0]
+    core_p = bs_core_res["path_df"]
+    core_sub = core_p[core_p["d_cols"] >= 12]
+    sup_p = bs_sup_res["path_df"]
+    sup_sub = sup_p[sup_p["d_cols"] >= 12]
+    bv_df = bv_log_res["path_df"]
+    bv_sub = bv_df[bv_df["p"] >= 12]
+
+    fwd_blk_tr = sw_blk_res["runs"]["forward_BIC"]["trace_df"]
+    blk_map = sw_blk_res["blocks"]
+    fwd_blk_p = [0]
+    cur_p = 0
+    for b in fwd_blk_tr["bloque"].iloc[1:]:
+        cur_p += len(blk_map[b])
+        fwd_blk_p.append(cur_p)
+    fwd_blk_df = pd.DataFrame({"p": fwd_blk_p, "BIC": fwd_blk_tr["BIC"].to_numpy()})
+    fwd_blk_df = fwd_blk_df[fwd_blk_df["p"] >= 12]
+
+    bwd_col_tr = sw_col_res["runs"]["backward_BIC"]["trace_df"]
+    bwd_col_p = [len(bv_df) - step for step in range(len(bwd_col_tr))]
+    bwd_col_df = pd.DataFrame({"p": bwd_col_p, "BIC": bwd_col_tr["BIC"].to_numpy()})
+
+    ax0.plot(core_sub["d_cols"], core_sub["BIC"], marker="^", ms=4.5, lw=1.7, ls="--", color="#64748B", label=f"Best Subset CORE_38 (2.048 comb.)")
+    ax0.plot(sup_sub["d_cols"], sup_sub["BIC"], marker="o", ms=5.0, lw=2.0, color="#2563EB", label=f"Best Subset 17 bloques (131.072 comb.)")
+    ax0.plot(fwd_blk_df["p"], fwd_blk_df["BIC"], marker="D", ms=4.0, lw=1.5, ls=":", color="#0891B2", label="Forward Bloques BIC (45)")
+    ax0.plot(bv_sub["p"], bv_sub["BIC"], lw=2.2, color="#DC2626", label="Forward por Columnas (p=1..45)")
+    ax0.plot(bwd_col_df["p"], bwd_col_df["BIC"], marker="x", ms=4.5, lw=1.3, ls="-.", color="#F59E0B", label="Backward por Columnas BIC (45→29)")
+
+    ax0.axvline(bv_log_res["p_1se_cv"], color="#16A34A", ls="--", lw=1.6, label=f"Complejidad media 1-SE (p={bv_log_res['p_1se_cv']})")
+    ax0.axvline(bv_log_res["p_min_bic"], color="#DC2626", ls=":", lw=1.6, label=f"Mínimo BIC Cols (p={bv_log_res['p_min_bic']}, BIC={bv_df.loc[bv_df['p']==bv_log_res['p_min_bic'], 'BIC'].iloc[0]:.0f})")
+    ax0.set_title("Evolución de métodos de selección: BIC según features p (↓ menor = mejor)")
+    ax0.set_xlabel("Cantidad de features activas (p)")
+    ax0.set_ylabel("BIC (↓ menor es mejor)")
+    ax0.legend(fontsize=7.7, loc="upper right", frameon=True)
+
+    # [0,1] Criterios clásicos sobre BSS 17 bloques (k = 5..17)
+    ax1 = axes[0, 1]
+    ax1_r = ax1.twinx()
+    sup_k = sup_p[sup_p["k_bloques"] >= 5].copy()
+    ws = bs_sup_res["winners"]
+    l1 = ax1.plot(sup_k["k_bloques"], sup_k["BIC"], marker="o", ms=5, lw=2.0, color="#1D4ED8", label="BIC (↓ menor es mejor)")
+    l2 = ax1.plot(sup_k["k_bloques"], sup_k["AIC"], marker="^", ms=4.5, lw=1.6, ls="--", color="#F97316", label="AIC (↓ menor es mejor)")
+    l3 = ax1_r.plot(sup_k["k_bloques"], sup_k["Adj_R2"], marker="s", ms=4.5, lw=1.8, ls="-.", color="#16A34A", label="R² ajustado (↑ mayor es mejor)")
+    ax1.axvline(9, color="#0D9488", ls=":", lw=1.5, label="Complejidad media bloques (k=9, 25 cols)")
+    ax1.axvline(ws["k_1se_CV"], color="#16A34A", ls="--", lw=1.5, label=f"Regla 1-SE bloques (k={ws['k_1se_CV']}, 37 cols)")
+    ax1.axvline(ws["k_min_BIC"], color="#DC2626", ls=":", lw=1.7, label=f"Mínimo BIC/Cp (k={ws['k_min_BIC']}, Cp={sup_k.loc[sup_k['k_bloques']==ws['k_min_BIC'], 'Mallows_Cp'].iloc[0]:.1f})")
+    ax1.set_title("Best Subset (17 bloques = 131.072 modelos): BIC, AIC y R² ajustado")
+    ax1.set_xlabel("Cantidad de bloques k (k = 5..17)")
+    ax1.set_ylabel("Criterios de información BIC / AIC (↓)")
+    ax1_r.set_ylabel("R² ajustado (↑)", color="#16A34A")
+    lines1 = l1 + l2 + l3
+    ax1.legend(lines1 + [Line2D([0], [0], color="#16A34A", ls="--"), Line2D([0], [0], color="#DC2626", ls=":")],
+               [l.get_label() for l in lines1] + [f"1-SE bloques (k={ws['k_1se_CV']})", f"Mín BIC/Cp (k={ws['k_min_BIC']})"],
+               fontsize=7.6, loc="center right", frameon=True)
+
+    # [1,0] Comparación directa de métodos en CV 10-Fold RMSE ± 1 SE (↓)
+    ax2 = axes[1, 0]
+    p1se = bv_log_res["p_1se_cv"]
+    pbic = bv_log_res["p_min_bic"]
+    paic = bv_log_res["p_min_aic"]
+    sw_core_row = sw_core_res["runs"]["hybrid_BIC"]
+    sw_blk_row = sw_blk_res["runs"]["hybrid_BIC"]
+    sw_col_bic_row = sw_col_res["runs"]["hybrid_BIC"]
+    sw_col_aic_row = sw_col_res["runs"]["hybrid_AIC"]
+    k9_row = bs_sup_res["best_by_k"][9]
+    k11_row = bs_sup_res["best_by_k"][ws["k_1se_CV"]]
+    k14_row = bs_sup_res["best_by_k"][ws["k_max_AdjR2"]]
+    k17_row = bs_sup_res["best_by_k"][17]
+
+    comp_rows = [
+        (f"CORE_38 BSS/Stepwise BIC ({sw_core_row['p_cols']} cols)", float(sw_core_row["CV_RMSE"]), float(sw_core_row["CV_SE"]), "#94A3B8"),
+        (f"BSS Bloques k=9 Complejidad media ({len(k9_row['cols'])} cols)", float(k9_row["CV_RMSE"]), float(k9_row["CV_SE"]), "#2DD4BF"),
+        (f"Elegido Bias-Varianza 1-SE ({p1se} cols)", float(bv_df.loc[bv_df["p"] == p1se, "CV_RMSE"].iloc[0]), float(bv_df.loc[bv_df["p"] == p1se, "CV_SE"].iloc[0]), "#16A34A"),
+        (f"Stepwise Cols BIC Fwd/Bwd/Hyb ({pbic} cols)", float(sw_col_bic_row["CV_RMSE"]), float(sw_col_bic_row["CV_SE"]), "#0D9488"),
+        (f"BSS Bloques 1-SE k={ws['k_1se_CV']} ({len(k11_row['cols'])} cols)", float(k11_row["CV_RMSE"]), float(k11_row["CV_SE"]), "#38BDF8"),
+        (f"Stepwise Cols AIC ({paic} cols)", float(sw_col_aic_row["CV_RMSE"]), float(sw_col_aic_row["CV_SE"]), "#60A5FA"),
+        (f"OLS Completo ({len(k17_row['cols'])} cols)", float(k17_row["CV_RMSE"]), float(k17_row["CV_SE"]), "#F97316"),
+        (f"BSS Adj R² máx k={ws['k_max_AdjR2']} ({len(k14_row['cols'])} cols)", float(k14_row["CV_RMSE"]), float(k14_row["CV_SE"]), "#3B82F6"),
+        (f"BSS/Stepwise Bloques BIC k={ws['k_min_BIC']} ({sw_blk_row['p_cols']} cols)", float(sw_blk_row["CV_RMSE"]), float(sw_blk_row["CV_SE"]), "#1D4ED8"),
+    ]
+    comp_rows_sorted = sorted(comp_rows, key=lambda r: r[1], reverse=True)
+    y_c = np.arange(len(comp_rows_sorted))
+    ax2.barh(
+        y_c,
+        [r[1] for r in comp_rows_sorted],
+        xerr=[r[2] for r in comp_rows_sorted],
+        color=[r[3] for r in comp_rows_sorted],
+        height=0.68,
+        capsize=2.5,
+        edgecolor="#334155",
+        linewidth=0.4,
+    )
+    for idx_b, (lbl_b, val_b, se_b, _) in enumerate(comp_rows_sorted):
+        ax2.text(val_b + se_b + 0.00035, idx_b, f"{val_b:.5f}", va="center", fontsize=8.0, color="#0F172A")
+    ax2.set_yticks(y_c)
+    ax2.set_yticklabels([r[0] for r in comp_rows_sorted], fontsize=8.2)
+    xmin_c = min(r[1] for r in comp_rows_sorted) - 0.0035
+    xmax_c = max(r[1] + r[2] for r in comp_rows_sorted) + 0.0045
+    ax2.set_xlim(xmin_c, xmax_c)
+    ax2.set_title("Comparativa entre métodos: CV 10-Fold RMSE ± 1 SE (↓ menor es mejor)")
+    ax2.set_xlabel("CV 10-Fold RMSE en log_rent (↓ menor es mejor)")
+
+    # [1,1] Matriz de inclusión conceptual por bloque entre métodos
+    ax3 = axes[1, 1]
+    blocks_sup = bs_sup_res["blocks"]
+    block_order = list(blocks_sup.keys())
+    methods_cols = [
+        ("CORE BIC\n(34)", set(sw_core_row["cols"])),
+        (f"BV 1-SE\n({p1se})", set(bv_log_res["cols_1se"])),
+        (f"SWS Cols\n({pbic})", set(sw_col_bic_row["cols"])),
+        (f"BSS 1-SE\n({len(k11_row['cols'])})", set(k11_row["cols"])),
+        (f"SWS Bloq.\n({sw_blk_row['p_cols']})", set(sw_blk_row["cols"])),
+        ("Full\n(45)", set(k17_row["cols"])),
+    ]
+    mat = np.zeros((len(block_order), len(methods_cols)), dtype=float)
+    annot_mat: list[list[str]] = []
+    for r_i, bname in enumerate(block_order):
+        bcols = set(blocks_sup[bname])
+        row_ann: list[str] = []
+        for c_j, (_, mset) in enumerate(methods_cols):
+            kept = len(bcols & mset)
+            tot = len(bcols)
+            if kept == 0:
+                mat[r_i, c_j] = 0.0
+                row_ann.append("—")
+            elif kept == tot:
+                mat[r_i, c_j] = 1.0
+                row_ann.append(f"Sí ({tot})" if tot > 1 else "Sí")
+            else:
+                mat[r_i, c_j] = 0.5
+                row_ann.append(f"{kept}/{tot}")
+        annot_mat.append(row_ann)
+
+    cmap_inc = ListedColormap(["#E2E8F0", "#93C5FD", "#1D4ED8"])
+    sns.heatmap(
+        mat,
+        ax=ax3,
+        cmap=cmap_inc,
+        vmin=0.0,
+        vmax=1.0,
+        cbar=False,
+        annot=np.array(annot_mat),
+        fmt="",
+        annot_kws={"fontsize": 7.6, "weight": "bold"},
+        linewidths=0.6,
+        linecolor="#FFFFFF",
+    )
+    ax3.set_xticks(np.arange(len(methods_cols)) + 0.5)
+    ax3.set_xticklabels([m[0] for m in methods_cols], fontsize=8.3, rotation=0)
+    ax3.set_yticks(np.arange(len(block_order)) + 0.5)
+    ax3.set_yticklabels(block_order, fontsize=8.1, rotation=0)
+    ax3.set_title("Variables/bloques retenidos por estrategia (comparativa estructural)")
+    legend_patches = [
+        Patch(facecolor="#1D4ED8", label="Bloque completo"),
+        Patch(facecolor="#93C5FD", label="Parcial (niveles sig.)"),
+        Patch(facecolor="#E2E8F0", label="Descartado"),
+    ]
+    ax3.legend(handles=legend_patches, loc="upper center", bbox_to_anchor=(0.5, -0.11), ncol=3, fontsize=7.9, frameon=False)
+
+    plt.tight_layout()
+    _maybe_save(fig, save_path)
+    plt.show()
+
+
+def plot_selection_and_resampling(
+    bv_log_res: dict[str, Any],
+    sw_raw_col_res: dict[str, Any],
+    sw_log_col_res: dict[str, Any],
+    resamp_res: dict[str, Any],
+    boot_df: pd.DataFrame,
+    save_path: Path | None = None,
+) -> None:
+    """Grilla 2x2: Curva Sesgo-Varianza (complejidad media), brecha CV/Varianza, Remuestreo y Bootstrap."""
+    bv_df = bv_log_res["path_df"]
+    z_df = bv_df[bv_df["p"] >= 15].copy()
+    p_1se = bv_log_res["p_1se_cv"]
+    p_bic = bv_log_res["p_min_bic"]
+    p_min = bv_log_res["p_min_cv"]
+
+    fig, axes = plt.subplots(2, 2, figsize=(16.0, 10.6))
+
+    # [0,0] Disyuntiva Sesgo vs Varianza (p = 15..45 features)
+    ax0 = axes[0, 0]
+    ax0_r = ax0.twinx()
+    ax0.axvspan(24, 30, color="#BBF7D0", alpha=0.45, label="Zona complejidad media (p=24..30)")
+    l_tr = ax0.plot(z_df["p"], z_df["train_RMSE"], ls="--", lw=1.9, color="#2563EB", label="RMSE Train (↓ reducción de sesgo)")
+    ax0.fill_between(
+        z_df["p"],
+        z_df["CV_RMSE"] - z_df["CV_SE"],
+        z_df["CV_RMSE"] + z_df["CV_SE"],
+        color="#EF4444",
+        alpha=0.14,
+    )
+    l_cv = ax0.plot(z_df["p"], z_df["CV_RMSE"], marker="o", ms=3.8, lw=2.1, color="#DC2626", label="CV 10-Fold RMSE ± 1 SE (error total ↓)")
+    l_var = ax0_r.plot(
+        z_df["p"],
+        z_df["boot_pred_std"] * 1e3,
+        marker="s",
+        ms=3.6,
+        lw=2.0,
+        color="#15803D",
+        label=r"Varianza Bootstrap std(ŷ) ($\times 10^{-3}$, ↓ más estable)",
+    )
+    cv_1se_val = float(z_df.loc[z_df["p"] == p_1se, "CV_RMSE"].iloc[0])
+    ax0.scatter([p_1se], [cv_1se_val], s=140, color="#16A34A", marker="*", zorder=6, label=f"Elegido 1-SE (p={p_1se}, CV={cv_1se_val:.5f})")
+    ax0.axvline(p_1se, color="#16A34A", ls=":", lw=1.5)
+    ax0.axvline(p_bic, color="#0F172A", ls=":", lw=1.2, label=f"Mínimo BIC cols (p={p_bic})")
+    ax0.axvline(p_min, color="#9CA3AF", ls=":", lw=1.1, label=f"Mínimo CV (p={p_min})")
+    ax0.set_ylim(0.1292, 0.1555)
+    ax0_r.set_ylim(4.5, 7.7)
+    ax0.set_title("Bias–Variance Tradeoff real (p=15..45): equilibrio en complejidad media")
+    ax0.set_xlabel("Complejidad del modelo (cantidad de features p)")
+    ax0.set_ylabel("RMSE en log_rent (↓ menor es mejor)")
+    ax0_r.set_ylabel(r"Desviación Bootstrap std(ŷ) ($\times 10^{-3}$, ↓ varianza)", color="#15803D")
+    all_l = l_tr + l_cv + l_var
+    ax0.legend(
+        all_l + [Patch(facecolor="#BBF7D0", alpha=0.6, label="Complejidad media (p=24..30)"), Line2D([0], [0], marker="*", color="#16A34A", ls="None", ms=9, label=f"Elegido 1-SE (p={p_1se})")],
+        [x.get_label() for x in all_l] + ["Complejidad media (p=24..30)", f"Elegido 1-SE (p={p_1se})"],
+        fontsize=7.3,
+        loc="upper center",
+        ncol=2,
+        frameon=True,
+    )
+    ax0.text(
+        0.98,
+        0.13,
+        "Nota: doble eje Y con escalas distintas\n"
+        "(izq. ~0,13 vs der. ~0,005); el cruce visual\n"
+        f"no es el óptimo (manda CV / regla 1-SE: p={p_1se}).",
+        transform=ax0.transAxes,
+        ha="right",
+        va="bottom",
+        fontsize=7.6,
+        color="#334155",
+        zorder=7,
+        bbox={"boxstyle": "round,pad=0.35", "facecolor": "#FFFBEB", "edgecolor": "#D97706", "alpha": 0.95, "linewidth": 0.9},
+    )
+
+    # [0,1] Crecimiento de Varianza Bootstrap y brecha CV-Train vs comparación RUB crudo/log_rent Stepwise
+    ax1 = axes[0, 1]
+    ax1_r = ax1.twinx()
+    ax1.axvspan(24, 30, color="#BBF7D0", alpha=0.4)
+    v1 = ax1.plot(z_df["p"], z_df["boot_pred_var"] * 1e4, marker="o", ms=4.0, lw=2.1, color="#15803D", label=r"Varianza Bootstrap Var(ŷ) ($\times 10^{-4}$, ↓)")
+    v2 = ax1_r.plot(z_df["p"], z_df["gap_CV_train"] * 1e4, marker="^", ms=4.0, lw=1.9, ls="--", color="#7C3AED", label=r"Brecha sobreajuste CV − Train ($\times 10^{-4}$, ↓)")
+    ax1.axvline(p_1se, color="#16A34A", ls=":", lw=1.6)
+    raw_bic_p = int(sw_raw_col_res["runs"]["hybrid_BIC"]["p_cols"])
+    log_bic_p = int(sw_log_col_res["runs"]["hybrid_BIC"]["p_cols"])
+    var_1se = float(z_df.loc[z_df["p"] == p_1se, "boot_pred_var"].iloc[0] * 1e4)
+    var_45 = float(z_df.loc[z_df["p"] == 45, "boot_pred_var"].iloc[0] * 1e4)
+    pct_drop = 100.0 * (1.0 - var_1se / var_45)
+    ax1.annotate(
+        f"p={p_1se}: -{pct_drop:.0f}% varianza vs p=45\n(Stepwise BIC cols: log={log_bic_p}, crudo={raw_bic_p})",
+        xy=(p_1se, var_1se),
+        xytext=(16.5, var_45 * 0.85),
+        arrowprops={"arrowstyle": "->", "color": "#16A34A", "lw": 1.3},
+        fontsize=8.2,
+        bbox={"boxstyle": "round,pad=0.3", "facecolor": "white", "edgecolor": "#16A34A", "alpha": 0.9},
+    )
+    ax1.set_title("Crecimiento de varianza y brecha CV−Train según complejidad (↓ menor = mejor)")
+    ax1.set_xlabel("Cantidad de features p (p=15..45)")
+    ax1.set_ylabel(r"Varianza Bootstrap ($\times 10^{-4}$, ↓)", color="#15803D")
+    ax1_r.set_ylabel(r"Brecha CV − Train ($\times 10^{-4}$, ↓)", color="#7C3AED")
+    ax1.legend(v1 + v2, [l.get_label() for l in v1 + v2], fontsize=8.0, loc="upper left", frameon=True)
+
+    # [1,0] Métodos de Remuestreo sobre el modelo elegido (p=p_1se)
+    rec = resamp_res["split_records_df"]
+    order = ["Validación 50/50", "Validación 70/30", "Validación 80/20", "K-Fold (K=5)", "K-Fold (K=10)"]
+    sns.boxplot(data=rec, x="RMSE", y="metodo", order=order, ax=axes[1, 0], color="#72B7B2", width=0.55)
+    sns.stripplot(data=rec, x="RMSE", y="metodo", order=order, ax=axes[1, 0], color="#1F4E78", size=4.5, alpha=0.75)
+    axes[1, 0].axvline(resamp_res["loocv_rmse"], color="#D62728", linestyle="--", lw=1.8, label=f"LOOCV exacto = {resamp_res['loocv_rmse']:.5f}")
+    axes[1, 0].set_title(f"Estabilidad de Remuestreo en modelo elegido (p={p_1se}) (↓ menor = mejor)")
+    axes[1, 0].set_xlabel("RMSE de validación en train (log_rent) (↓ menor es mejor)")
+    axes[1, 0].set_ylabel("")
+    axes[1, 0].legend(fontsize=8.2, loc="lower right", frameon=True)
+
+    # [1,1] Bootstrap vs SE clásico sobre el modelo elegido (p=p_1se)
+    top_boot = boot_df[boot_df["variable"] != "const"].sort_values("abs_coef", ascending=False).head(10).iloc[::-1]
+    y_pos = np.arange(len(top_boot))
+    axes[1, 1].errorbar(
+        top_boot["coef_OLS"],
+        y_pos + 0.14,
+        xerr=1.96 * top_boot["SE_OLS"],
+        fmt="o",
+        color="#4C78A8",
+        capsize=3,
+        markersize=5,
+        label="OLS IC 95% teórico",
+    )
+    axes[1, 1].errorbar(
+        top_boot["coef_OLS"],
+        y_pos - 0.14,
+        xerr=[top_boot["coef_OLS"] - top_boot["IC95_boot_inf"], top_boot["IC95_boot_sup"] - top_boot["coef_OLS"]],
+        fmt="s",
+        color="#FF7F0E",
+        capsize=3,
+        markersize=4.5,
+        label="Bootstrap (B=400) IC 95%",
+    )
+    axes[1, 1].axvline(0.0, color="#666666", linestyle=":", lw=1.0)
+    axes[1, 1].set_yticks(y_pos)
+    axes[1, 1].set_yticklabels(top_boot["variable"], fontsize=8.5)
+    axes[1, 1].set_title(f"Comprobación Bootstrap (p={p_1se}): SE OLS vs IC 95% Bootstrap")
+    axes[1, 1].set_xlabel("Coeficiente estimado sobre log_rent")
+    axes[1, 1].legend(fontsize=8.2, loc="lower right", frameon=True)
+
+    plt.tight_layout()
+    _maybe_save(fig, save_path)
+    plt.show()
+
+
+def plot_regularization_paths(
+    shrinkage_res: dict[str, Any],
+    save_path: Path | None = None,
+) -> None:
+    """Grilla 2x2: curvas CV (RMSE ± 1 SE) y trayectorias de coeficientes para Ridge y Lasso."""
+    cols = shrinkage_res["cols"]
+    ridge = shrinkage_res["ridge"]
+    lasso = shrinkage_res["lasso"]
+
+    # Seleccionar las 8 variables con mayor |coef| inicial para destacar en path
+    top_idx = np.argsort(np.abs(ridge["paths"][0]))[-8:]
+
+    fig, axes = plt.subplots(2, 2, figsize=(15.5, 10.2))
+
+    # [0,0] Ridge CV RMSE
+    r_log_a = np.log10(ridge["alphas"])
+    r_rmse_se = ridge["cv_se_mse"] / (2.0 * ridge["cv_rmse"])
+    axes[0, 0].errorbar(r_log_a, ridge["cv_rmse"], yerr=r_rmse_se, color="#4C78A8", ecolor="#9ecae1", lw=1.8, elinewidth=1.0)
+    axes[0, 0].axvline(r_log_a[ridge["idx_min"]], color="#2CA02C", linestyle="--", lw=1.5, label=f"λ_min={ridge['alpha_min']:.3g} (RMSE={ridge['cv_rmse'][ridge['idx_min']]:.5f})")
+    axes[0, 0].axvline(r_log_a[ridge["idx_1se"]], color="#D62728", linestyle=":", lw=1.7, label=f"λ_1SE={ridge['alpha_1se']:.3g} (RMSE={ridge['cv_rmse'][ridge['idx_1se']]:.5f})")
+    axes[0, 0].set_title("Ridge (L2): Curva de Validación Cruzada 10-Fold (↓ menor es mejor)")
+    axes[0, 0].set_xlabel("log10(α) [izquierda=menor sesgo / derecha=menor varianza]")
+    axes[0, 0].set_ylabel("CV RMSE en log_rent (↓ menor es mejor)")
+    axes[0, 0].legend(fontsize=8.2, frameon=True)
+
+    # [0,1] Ridge path vs ||beta||2 / ||beta_OLS||2
+    for j in range(len(cols)):
+        if j in top_idx:
+            axes[0, 1].plot(ridge["l2_ratio"], ridge["paths"][:, j], lw=1.7, label=cols[j])
+        else:
+            axes[0, 1].plot(ridge["l2_ratio"], ridge["paths"][:, j], color="#cccccc", lw=0.7, alpha=0.6)
+    axes[0, 1].axhline(0.0, color="#555555", lw=0.8, linestyle=":")
+    axes[0, 1].axvline(ridge["l2_ratio"][ridge["idx_1se"]], color="#D62728", linestyle=":", lw=1.5, label="λ_1SE")
+    y0, y1 = axes[0, 1].get_ylim()
+    axes[0, 1].set_ylim(y0, y1 + 0.045)
+    axes[0, 1].set_title("Ridge (L2): Trayectoria de contracción continua")
+    axes[0, 1].set_xlabel(r"Razón de norma $L_2$ ($\|\beta_{\mathrm{Ridge}}\|_2 / \|\beta_{\mathrm{OLS}}\|_2$)")
+    axes[0, 1].set_ylabel("Coeficiente estandarizado")
+    axes[0, 1].legend(fontsize=7.2, loc="upper left", ncol=2, frameon=True)
+
+    # [1,0] Lasso CV RMSE
+    l_log_a = np.log10(lasso["alphas"])
+    l_rmse_se = lasso["cv_se_mse"] / (2.0 * lasso["cv_rmse"])
+    axes[1, 0].errorbar(l_log_a, lasso["cv_rmse"], yerr=l_rmse_se, color="#FF7F0E", ecolor="#fdd0a2", lw=1.8, elinewidth=1.0)
+    axes[1, 0].axvline(
+        l_log_a[lasso["idx_min"]],
+        color="#2CA02C",
+        linestyle="--",
+        lw=1.5,
+        label=f"λ_min={lasso['alpha_min']:.2e} ({lasso['n_nonzero'][lasso['idx_min']]} vars)",
+    )
+    axes[1, 0].axvline(
+        l_log_a[lasso["idx_1se"]],
+        color="#D62728",
+        linestyle=":",
+        lw=1.7,
+        label=f"λ_1SE={lasso['alpha_1se']:.2e} ({lasso['n_nonzero'][lasso['idx_1se']]} vars)",
+    )
+    axes[1, 0].set_title("Lasso (L1): Curva CV 10-Fold y selección parsimoniosa (↓ menor es mejor)")
+    axes[1, 0].set_xlabel("log10(α) [↑ α = más coeficientes anulados a 0]")
+    axes[1, 0].set_ylabel("CV RMSE en log_rent (↓ menor es mejor)")
+    axes[1, 0].legend(fontsize=8.2, frameon=True)
+
+    # [1,1] Lasso path vs ||beta||2 / ||beta_OLS||2
+    for j in range(len(cols)):
+        if j in top_idx:
+            axes[1, 1].plot(lasso["l2_ratio"], lasso["paths"][:, j], lw=1.7, label=cols[j])
+        else:
+            axes[1, 1].plot(lasso["l2_ratio"], lasso["paths"][:, j], color="#cccccc", lw=0.7, alpha=0.6)
+    axes[1, 1].axhline(0.0, color="#555555", lw=0.8, linestyle=":")
+    axes[1, 1].axvline(lasso["l2_ratio"][lasso["idx_1se"]], color="#D62728", linestyle=":", lw=1.5, label=f"λ_1SE ({len(lasso['kept_cols_1se'])} activas)")
+    y0, y1 = axes[1, 1].get_ylim()
+    axes[1, 1].set_ylim(y0, y1 + 0.05)
+    axes[1, 1].set_title("Lasso (L1): Contracción y anulación exacta a cero")
+    axes[1, 1].set_xlabel(r"Razón de norma $L_2$ ($\|\beta_{\mathrm{Lasso}}\|_2 / \|\beta_{\mathrm{OLS}}\|_2$)")
+    axes[1, 1].set_ylabel("Coeficiente estandarizado")
+    axes[1, 1].legend(fontsize=7.2, loc="upper left", ncol=2, frameon=True)
+
+    plt.tight_layout()
+    _maybe_save(fig, save_path)
+    plt.show()
+
+
+def plot_pcr_vs_pls(
+    pcr_pls_res: dict[str, Any],
+    save_path: Path | None = None,
+) -> None:
+    """Grilla 1x2 comparando reducción de dimensionalidad PCA/PCR vs PLS en CV 10-fold."""
+    df = pcr_pls_res["curve_df"]
+    fig, axes = plt.subplots(1, 2, figsize=(15.0, 5.2))
+
+    # Panel 1: Varianza acumulada de X (PCA)
+    axes[0].plot(df["M_componentes"], df["var_acum_X_pct"], marker="o", markersize=3.8, color="#4C78A8", lw=2.0)
+    axes[0].axhline(80.0, color="#E45756", linestyle="--", lw=1.2, label="Umbral 80% varianza X")
+    axes[0].axhline(90.0, color="#FF7F0E", linestyle=":", lw=1.2, label="Umbral 90% varianza X")
+    m80 = int(df.loc[df["var_acum_X_pct"] >= 80.0, "M_componentes"].iloc[0])
+    axes[0].axvline(m80, color="#E45756", linestyle="--", lw=1.0, alpha=0.65)
+    axes[0].annotate(f"80% en M={m80} comp.", xy=(m80, 80.0), xytext=(m80 + 3, 71.0), arrowprops={"arrowstyle": "->", "color": "#E45756"}, fontsize=8.5)
+    axes[0].set_title("PCA sobre FEATURES_SUPERVISED: Varianza Acumulada de X (↑ mayor es mejor)")
+    axes[0].set_xlabel("Cantidad de componentes M")
+    axes[0].set_ylabel("Varianza explicada acumulada de X (%) (↑)")
+    axes[0].legend(fontsize=8.5, frameon=True)
+
+    # Panel 2: PCR vs PLS en CV 10-fold
+    axes[1].errorbar(df["M_componentes"], df["PCR_CV_RMSE"], yerr=df["PCR_CV_SE"], marker="o", markersize=3.5, color="#4C78A8", lw=1.9, label=f"PCR (no supervisado; óptimo M={pcr_pls_res['pcr_min_m']})")
+    axes[1].errorbar(df["M_componentes"], df["PLS_CV_RMSE"], yerr=df["PLS_CV_SE"], marker="s", markersize=3.5, color="#2CA02C", lw=1.9, label=f"PLS (supervisado; óptimo M={pcr_pls_res['pls_min_m']}, 1-SE M={pcr_pls_res['pls_1se_m']})")
+    axes[1].axvline(pcr_pls_res["pls_1se_m"], color="#2CA02C", linestyle=":", lw=1.6, label=f"PLS parsimonioso 1-SE (M={pcr_pls_res['pls_1se_m']})")
+    axes[1].axhline(float(df["PCR_CV_RMSE"].iloc[-1]), color="#888888", linestyle="--", lw=1.1, label="OLS completo (M=45)")
+    axes[1].set_title("Comparativa PCR vs PLS en CV 10-Fold (↓ menor es mejor)")
+    axes[1].set_xlabel("Número de componentes M (menor M = mayor compresión)")
+    axes[1].set_ylabel("CV 10-Fold RMSE en log_rent (↓ menor es mejor)")
+    axes[1].legend(fontsize=8.2, frameon=True)
+
+    plt.tight_layout()
+    _maybe_save(fig, save_path)
+    plt.show()
+
+
+def plot_segmented_regression(
+    seg_comp_res: dict[str, Any],
+    test_eval_res: dict[str, Any],
+    save_path: Path | None = None,
+) -> None:
+    """Grilla 2x2: CV Crudo vs log_rent, error RUB por segmento, elasticidades y normalidad residual."""
+    comb_df = seg_comp_res["combined_cv_df"]
+    log_res = seg_comp_res["log"]
+    raw_res = seg_comp_res["raw"]
+    prof = log_res["segment_profiles_df"]
+    seg_te = test_eval_res["segment_test_df"]
+
+    fig, axes = plt.subplots(2, 2, figsize=(16.2, 10.4))
+
+    # [0,0] CV 10-fold en RUB/mes: Global vs Segmentado en ambos targets
+    key_strats = comb_df[
+        comb_df["estrategia"].isin(["Global Ridge (45)", "Global + Interacciones Clúster", "Segmentado RidgeCV (5 rectas)"])
+    ].copy()
+    key_strats["label"] = key_strats["estrategia"] + " [" + key_strats["target_scale"] + "]"
+    key_strats = key_strats.sort_values("MAE_RUB").reset_index(drop=True)
+    y_pos = np.arange(len(key_strats))
+    colors = ["#2CA02C" if ("Segmentado" in lbl and "log_rent" in lbl) else ("#FF7F0E" if "RUB crudo" in lbl else "#4C78A8") for lbl in key_strats["label"]]
+    axes[0, 0].barh(y_pos, key_strats["MAE_RUB"], color=colors, alpha=0.90)
+    for i, r in key_strats.iterrows():
+        axes[0, 0].text(float(r["MAE_RUB"]) + 80, i, f"{r['MAE_RUB']:,.0f} RUB (R²={r['R2_RUB']:.3f})", va="center", fontsize=8.1)
+    axes[0, 0].set_yticks(y_pos)
+    axes[0, 0].set_yticklabels(key_strats["label"], fontsize=8.3)
+    axes[0, 0].set_xlim(0, float(key_strats["MAE_RUB"].max()) * 1.38)
+    axes[0, 0].invert_yaxis()
+    axes[0, 0].set_title("CV 10-Fold en train: RUB crudo vs log_rent (↓ menor MAE = mejor)")
+    axes[0, 0].set_xlabel("MAE OOF en RUB/mes (↓ menor es mejor)")
+
+    # [0,1] Error MAE RUB en TEST por segmento
+    x = np.arange(len(seg_te))
+    w = 0.27
+    axes[0, 1].bar(x - w, seg_te["MAE_RUB_OLS_Global_log"], width=w, color="#4C78A8", label="OLS Global [log_rent]")
+    if "MAE_RUB_Segmentado_crudo" in seg_te.columns:
+        axes[0, 1].bar(x, seg_te["MAE_RUB_Segmentado_crudo"], width=w, color="#FF7F0E", label="Segmentado RidgeCV [RUB crudo]")
+    axes[0, 1].bar(x + w, seg_te["MAE_RUB_Segmentado_log"], width=w, color="#2CA02C", label="Segmentado RidgeCV [log_rent]")
+    for i, r in seg_te.iterrows():
+        axes[0, 1].text(i + w, float(r["MAE_RUB_Segmentado_log"]) + 180, f"{r['MAE_RUB_Segmentado_log']/1000:.1f}k", ha="center", fontsize=7.6)
+    axes[0, 1].set_xticks(x)
+    axes[0, 1].set_xticklabels([f"C{int(r['cluster_id'])}\n(n={int(r['n_test'])})" for _, r in seg_te.iterrows()], fontsize=8.5)
+    ymax_te = float(max(seg_te["MAE_RUB_OLS_Global_log"].max(), seg_te.get("MAE_RUB_Segmentado_crudo", pd.Series([0])).max()))
+    axes[0, 1].set_ylim(0, ymax_te * 1.16)
+    axes[0, 1].set_title("Error MAE por segmento en TEST (↓ menor es mejor)")
+    axes[0, 1].set_ylabel("MAE en RUB/mes sobre test (↓ menor es mejor)")
+    axes[0, 1].legend(fontsize=8.0, frameon=True)
+
+    # [1,0] Heatmap de elasticidades locales (betas por segmento en log_rent)
+    beta_cols = ["beta_log_area_z", "beta_log_center_z", "beta_log_metro_z", "beta_renovation_designer"]
+    mat = prof.set_index("segmento")[beta_cols]
+    mat.columns = ["Área (log_z)", "Dist. centro (log_z)", "Min. metro (log_z)", "Renov. Designer"]
+    sns.heatmap(mat, annot=True, fmt=".3f", cmap="RdBu_r", center=0.0, ax=axes[1, 0], cbar_kws={"label": "Coeficiente β sobre log_rent"})
+    axes[1, 0].set_title("Elasticidades locales aprendidas (Segmentado log_rent)")
+    axes[1, 0].set_xlabel("")
+    axes[1, 0].set_ylabel("")
+
+    # [1,1] Residuales estandarizados OOF: Segmentado RUB crudo vs Segmentado log_rent vs N(0,1)
+    r_raw_s = raw_res["oof_resid_seg_std"]
+    r_log_s = log_res["oof_resid_seg_std"]
+    grid = np.linspace(-4.0, 4.0, 300)
+    axes[1, 1].plot(grid, stats.norm.pdf(grid), color="#333333", linestyle="--", lw=1.4, label="Normal teórica N(0,1)")
+    sns.kdeplot(np.clip(r_raw_s, -4.5, 4.5), ax=axes[1, 1], color="#FF7F0E", lw=2.0, label=f"Segmentado RUB crudo (skew={stats.skew(r_raw_s):.2f})")
+    sns.kdeplot(np.clip(r_log_s, -4.5, 4.5), ax=axes[1, 1], color="#2CA02C", lw=2.0, label=f"Segmentado log_rent (skew={stats.skew(r_log_s):.2f})")
+    axes[1, 1].axvline(0.0, color="#666666", linestyle=":", lw=1.0)
+    axes[1, 1].set_xlim(-4.0, 4.0)
+    axes[1, 1].set_title("Normalidad residual tras segmentar: Crudo vs log_rent (≈ N(0,1) = mejor)")
+    axes[1, 1].set_xlabel("Residuo OOF estandarizado")
+    axes[1, 1].set_ylabel("Densidad")
+    axes[1, 1].legend(fontsize=8.1, frameon=True)
+
+    plt.tight_layout()
+    _maybe_save(fig, save_path)
+    plt.show()
+
+
+def plot_test_benchmark(
+    test_df: pd.DataFrame,
+    test_eval_res: dict[str, Any],
+    save_path: Path | None = None,
+) -> None:
+    """Grilla 1x3 unificada en test: R²_RUB (↑), MAE/RMSE RUB (↓) y Real vs Predicho del ganador."""
+    bench = test_eval_res["benchmark_test_df"]
+    fig, axes = plt.subplots(1, 3, figsize=(20.0, max(6.4, 0.42 * len(bench))))
+
+    # [0] Ranking por R² en RUB reales en test
+    y = np.arange(len(bench))
+    colors = [
+        "#2CA02C" if i == 0 else ("#FF7F0E" if r["target_scale"] == "RUB crudo" else "#4C78A8")
+        for i, r in bench.iterrows()
+    ]
+    axes[0].barh(y, bench["R2_RUB_test"], color=colors, alpha=0.88)
+    for i, r in bench.iterrows():
+        neg_txt = f" | {int(r['preds_neg_test'])}<0" if int(r["preds_neg_test"]) > 0 else ""
+        axes[0].text(float(r["R2_RUB_test"]) + 0.002, i, f"{r['R2_RUB_test']:.4f}{neg_txt}", va="center", fontsize=7.6)
+    axes[0].set_yticks(y)
+    axes[0].set_yticklabels(bench["modelo"], fontsize=8.0)
+    axes[0].set_xlim(min(0.78, float(bench["R2_RUB_test"].min()) - 0.02), float(bench["R2_RUB_test"].max()) + 0.065)
+    axes[0].invert_yaxis()
+    axes[0].set_title("TEST: R² en RUB/mes reales (↑ mayor es mejor)")
+    axes[0].set_xlabel("R² en escala real RUB/mes (↑ mayor es mejor)")
+
+    # [1] MAE y RMSE en RUB/mes sobre test
+    h = 0.36
+    axes[1].barh(y - h / 2, bench["MAE_RUB_test"], height=h, color="#E45756", alpha=0.88, label="MAE RUB/mes (↓)")
+    axes[1].barh(y + h / 2, bench["RMSE_RUB_test"], height=h, color="#FF9D9A", alpha=0.92, label="RMSE RUB/mes (↓)")
+    for i, r in bench.iterrows():
+        axes[1].text(float(r["MAE_RUB_test"]) + 100, i - h / 2, f"{r['MAE_RUB_test']:,.0f}", va="center", fontsize=7.3)
+        axes[1].text(float(r["RMSE_RUB_test"]) + 100, i + h / 2, f"{r['RMSE_RUB_test']:,.0f}", va="center", fontsize=7.3)
+    axes[1].set_yticks(y)
+    axes[1].tick_params(labelleft=False)
+    axes[1].set_xlim(0, float(bench["RMSE_RUB_test"].max()) * 1.44)
+    axes[1].invert_yaxis()
+    axes[1].set_title("Error económico unificado en TEST (↓ menor es mejor)")
+    axes[1].set_xlabel("Error en rublos/mes (↓ menor es mejor)")
+    axes[1].legend(fontsize=8.3, loc="upper right", frameon=True)
+
+    # [2] Predicho vs Real en RUB/mes del campeón final
+    best_name = str(bench.iloc[0]["modelo"])
+    y_true_rub = test_df[TARGET].to_numpy() / 1000.0
+    y_pred_rub = np.maximum(test_eval_res["predictions_test_rub"][best_name], 1.0) / 1000.0
+    clusters = test_df["cluster_market_id"].astype(int).to_numpy()
+    for cid in sorted(np.unique(clusters)):
+        m = clusters == cid
+        axes[2].scatter(y_true_rub[m], y_pred_rub[m], s=10, alpha=0.45, color=CLUSTER_PALETTE[cid % len(CLUSTER_PALETTE)], label=f"C{cid}")
+    lo = float(min(y_true_rub.min(), y_pred_rub.min())) * 0.9
+    hi = float(max(y_true_rub.max(), y_pred_rub.max())) * 1.05
+    grid = np.linspace(lo, hi, 100)
+    axes[2].plot(grid, grid, color="#222222", lw=1.6, label="Identidad y=x")
+    axes[2].plot(grid, grid * 1.2, color="#666666", lw=1.0, linestyle="--", label="Banda ±20%")
+    axes[2].plot(grid, grid * 0.8, color="#666666", lw=1.0, linestyle="--")
+    axes[2].set_xscale("log")
+    axes[2].set_yscale("log")
+    axes[2].set_title(f"TEST: Real vs Predicho — {best_name}")
+    axes[2].set_xlabel("Alquiler real en test (miles RUB/mes, escala log)")
+    axes[2].set_ylabel("Alquiler predicho en test (miles RUB/mes, escala log)")
+    axes[2].legend(fontsize=7.8, loc="upper left", ncol=2, frameon=True)
+
+    plt.tight_layout()
+    _maybe_save(fig, save_path)
+    plt.show()
+
