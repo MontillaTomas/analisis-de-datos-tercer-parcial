@@ -367,3 +367,118 @@ def log_pipeline_runs_to_mlflow(
         )
 
     return cfg, pd.DataFrame(records)
+
+
+def log_classification_runs_to_mlflow(
+    tuning_res: dict[str, Any],
+    xgb_es_res: dict[str, Any],
+    binary_cv_res: dict[str, Any],
+    binary_test_res: dict[str, Any],
+    mc_res: dict[str, Any],
+    p90_cutoff: float,
+    tertile_cutoffs: list[float],
+    tracking_uri: str | None = None,
+    experiment_name: str = "Alquiler",
+    figures_dir: Path = FIGURES_DIR,
+    processed_dir: Path = PROCESSED_DIR,
+    root_dir: Path = ROOT_DIR,
+) -> tuple[dict[str, Any], pd.DataFrame]:
+    """Registra de manera idempotente los clasificadores binarios y multiclase en MLflow."""
+    from mlflow.tracking import MlflowClient
+
+    cfg = configure_mlflow_tracking(tracking_uri=tracking_uri, experiment_name=experiment_name, root_dir=root_dir)
+    client = MlflowClient()
+    exp_id = cfg["experiment_id"]
+    records: list[dict[str, Any]] = []
+
+    bin_bench = binary_test_res["benchmark_test_df"]
+    best_bin_name = str(bin_bench.iloc[0]["modelo"])
+    for _, row in bin_bench.iterrows():
+        m_name = str(row["modelo"])
+        r_key = f"06_BIN_{re.sub(r'[^A-Za-z0-9_]+', '_', m_name).strip('_')}"
+        is_best = m_name == best_bin_name
+        metrics = {
+            "accuracy_test": row["Accuracy"],
+            "precision_test": row["Precision"],
+            "recall_test": row["Recall"],
+            "specificity_test": row["Specificity"],
+            "f1_test": row["F1"],
+            "roc_auc_test": row["AUC"],
+        }
+        figs: list[Path] = []
+        if "KNN" in m_name or "Árbol Decisión" in m_name:
+            figs = [figures_dir / "28_clasif_tuning_y_reglas.png"]
+        elif m_name == "XGBoost (estándar)":
+            figs = [figures_dir / "29_clasif_xgboost_lr_y_umbral.png"]
+        elif is_best:
+            manifest_file = processed_dir / "classification_manifest.json"
+            figs = [
+                figures_dir / "29_clasif_xgboost_lr_y_umbral.png",
+                figures_dir / "30_clasif_binario_test_comparativa.png",
+                *([manifest_file] if manifest_file.is_file() else []),
+            ]
+        records.append(
+            _log_single_run(
+                client,
+                exp_id,
+                run_key=r_key,
+                run_name=r_key,
+                params={
+                    "etapa": "06_Clasificacion",
+                    "tarea": "is_premium_p90",
+                    "modelo": m_name,
+                    "familia": str(row["familia"]),
+                    "umbral": row["umbral"],
+                    "p90_cutoff_rub": round(float(p90_cutoff), 2),
+                },
+                metrics=metrics,
+                tags={
+                    "etapa": "clasificacion",
+                    "tarea": "binaria_desbalanceada",
+                    "familia": str(row["familia"]),
+                    "pipeline": "alquiler",
+                    "modelo_final": "true" if is_best else "false",
+                },
+                artifact_paths=figs,
+            )
+        )
+
+    mc_bench = mc_res["benchmark_test_df"]
+    best_mc_name = str(mc_bench.iloc[0]["modelo"])
+    for _, row in mc_bench.iterrows():
+        m_name = str(row["modelo"])
+        r_key = f"06_MC_{re.sub(r'[^A-Za-z0-9_]+', '_', m_name).strip('_')}"
+        is_best_mc = m_name == best_mc_name
+        metrics = {
+            "accuracy_test": row["Accuracy"],
+            "precision_macro_test": row["Precision_macro"],
+            "recall_macro_test": row["Recall_macro"],
+            "f1_macro_test": row["F1_macro"],
+        }
+        figs = [figures_dir / "31_clasif_multiclase_y_oportunidad.png"] if is_best_mc else []
+        records.append(
+            _log_single_run(
+                client,
+                exp_id,
+                run_key=r_key,
+                run_name=r_key,
+                params={
+                    "etapa": "06_Clasificacion",
+                    "tarea": "rent_segment_3clases",
+                    "modelo": m_name,
+                    "familia": str(row["familia"]),
+                    "terciles_rub": f"{tertile_cutoffs[0]:.1f},{tertile_cutoffs[1]:.1f}",
+                },
+                metrics=metrics,
+                tags={
+                    "etapa": "clasificacion",
+                    "tarea": "multiclase",
+                    "familia": str(row["familia"]),
+                    "pipeline": "alquiler",
+                    "modelo_final": "true" if is_best_mc else "false",
+                },
+                artifact_paths=figs,
+            )
+        )
+
+    return cfg, pd.DataFrame(records)

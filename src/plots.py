@@ -1781,3 +1781,262 @@ def plot_test_benchmark(
     _maybe_save(fig, save_path)
     plt.show()
 
+
+def plot_classification_tuning_and_tree(
+    tuning_res: dict[str, Any],
+    feature_names: list[str],
+    save_path: Path | None = None,
+) -> None:
+    """Grilla 1x3: curva K (KNN), profundidad (Árbol) y reglas del árbol interpretable (prof=3)."""
+    from sklearn.tree import plot_tree
+
+    fig, axes = plt.subplots(1, 3, figsize=(22.0, 6.2), gridspec_kw={"width_ratios": [0.95, 0.95, 1.95]})
+
+    # [0] KNN
+    kdf = tuning_res["knn_curve_df"]
+    ax0 = axes[0]
+    ax0.plot(kdf["K"], kdf["F1_train"], marker="o", ms=4, ls="--", color="#2563EB", label="F1 Train")
+    ax0.plot(kdf["K"], kdf["F1_cv"], marker="s", ms=4.5, lw=2.0, color="#DC2626", label="F1 CV (↑)")
+    ax0.plot(kdf["K"], kdf["AUC_cv"], marker="^", ms=4, lw=1.7, color="#16A34A", label="AUC CV (↑)")
+    ax0.axvline(tuning_res["best_k"], color="#16A34A", ls=":", lw=1.6, label=f"Mejor K={tuning_res['best_k']}")
+    ax0.set_title("KNN: elección de K (K chico=overfit / K grande=underfit)")
+    ax0.set_xlabel("Cantidad de vecinos K")
+    ax0.set_ylabel("Métrica en train / CV 5-fold (↑ mayor es mejor)")
+    ax0.legend(fontsize=8.0, frameon=True)
+
+    # [1] Decision Tree
+    tdf = tuning_res["tree_curve_df"]
+    ax1 = axes[1]
+    ax1.plot(tdf["max_depth"], tdf["F1_train"], marker="o", ms=4, ls="--", color="#2563EB", label="F1 Train")
+    ax1.plot(tdf["max_depth"], tdf["F1_cv"], marker="s", ms=4.5, lw=2.0, color="#DC2626", label="F1 CV (↑)")
+    ax1.plot(tdf["max_depth"], tdf["AUC_cv"], marker="^", ms=4, lw=1.7, color="#16A34A", label="AUC CV (↑)")
+    ax1.axvline(tuning_res["best_depth"], color="#16A34A", ls=":", lw=1.6, label=f"Mejor prof.={tuning_res['best_depth']}")
+    ax1.set_title("Árbol de Decisión: profundidad vs sobreajuste (↑ CV)")
+    ax1.set_xlabel("Profundidad máxima (max_depth)")
+    ax1.set_ylabel("Métrica en train / CV 5-fold (↑ mayor es mejor)")
+    ax1.legend(fontsize=8.0, frameon=True)
+
+    # [2] Árbol interpretable prof=3
+    ax2 = axes[2]
+    short_names = [
+        n.replace("building_type_", "bt:").replace("renovation_", "ren:").replace("okrug_", "ok:").replace("metro_line_", "ml:")
+        for n in feature_names
+    ]
+    plot_tree(
+        tuning_res["tree_viz"],
+        feature_names=short_names,
+        class_names=["No Prem.", "Premium"],
+        filled=True,
+        rounded=True,
+        proportion=True,
+        impurity=False,
+        fontsize=6,
+        ax=ax2,
+    )
+    ax2.set_title("Reglas interpretables (Árbol prof=3, Top 10% Premium)")
+
+    plt.tight_layout()
+    _maybe_save(fig, save_path)
+    plt.show()
+
+
+def plot_xgb_lr_threshold_importance(
+    xgb_es_res: dict[str, Any],
+    binary_cv_res: dict[str, Any],
+    save_path: Path | None = None,
+) -> None:
+    """Grilla 1x3: tasa de aprendizaje + early stopping XGBoost, umbral OOF e importancias RF vs XGB."""
+    fig, axes = plt.subplots(1, 3, figsize=(20.0, 5.8))
+
+    # [0] XGBoost learning_rate + early stopping
+    ax0 = axes[0]
+    lr_colors = {0.3: "#DC2626", 0.1: "#2563EB", 0.03: "#16A34A"}
+    for lr, rec in sorted(xgb_es_res["curves"].items(), reverse=True):
+        iters = np.arange(1, len(rec["val_logloss"]) + 1)
+        col = lr_colors.get(lr, "#64748B")
+        ax0.plot(iters, rec["val_logloss"], lw=1.9, color=col, label=f"η={lr} (ópt={rec['best_iteration']} árb., loss={rec['best_val_logloss']:.4f})")
+        ax0.scatter([rec["best_iteration"]], [rec["best_val_logloss"]], color=col, marker="*", s=110, zorder=5)
+    ax0.set_xscale("log")
+    ax0.set_title("XGBoost: tasa de aprendizaje y early stopping (↓ logloss)")
+    ax0.set_xlabel("Cantidad de árboles (escala logarítmica)")
+    ax0.set_ylabel("Log loss de validación interna en train (↓)")
+    ax0.legend(fontsize=7.9, frameon=True)
+
+    # [1] Umbral t en OOF train
+    ax1 = axes[1]
+    th = binary_cv_res["threshold_df"]
+    t_opt = binary_cv_res["best_threshold_oof"]
+    ax1.plot(th["umbral"], th["Precision"], lw=1.9, color="#2563EB", label="Precision (↑)")
+    ax1.plot(th["umbral"], th["Recall"], lw=1.9, color="#DC2626", label="Recall / Sensibilidad (↑)")
+    ax1.plot(th["umbral"], th["Specificity"], lw=1.7, ls="--", color="#64748B", label="Specificity (↑)")
+    ax1.plot(th["umbral"], th["F1"], lw=2.2, color="#16A34A", label="F1-Score (↑)")
+    ax1.axvline(0.50, color="#9CA3AF", ls=":", lw=1.3, label="Umbral estándar (0,50)")
+    ax1.axvline(t_opt, color="#16A34A", ls="--", lw=1.6, label=f"Umbral OOF óptimo ({t_opt:.2f})")
+    ax1.set_title(f"Tradeoff de umbral — {binary_cv_res['best_prob_model']} (OOF train)")
+    ax1.set_xlabel("Umbral de probabilidad para clase Premium")
+    ax1.set_ylabel("Valor de la métrica (↑ mayor es mejor)")
+    ax1.legend(fontsize=7.6, loc="lower center", ncol=2, frameon=True)
+
+    # [2] Importancias RF vs XGBoost
+    ax2 = axes[2]
+    imp = binary_cv_res["importance_df"].head(12).iloc[::-1]
+    y = np.arange(len(imp))
+    h = 0.36
+    ax2.barh(y + h / 2, imp["importancia_XGB"], height=h, color="#16A34A", alpha=0.9, label="XGBoost (gain/split)")
+    ax2.barh(y - h / 2, imp["importancia_RF"], height=h, color="#4C78A8", alpha=0.85, label="Random Forest (Gini)")
+    ax2.set_yticks(y)
+    ax2.set_yticklabels(imp["variable"], fontsize=8.0)
+    ax2.set_title("Top 12 predictores: XGBoost vs Random Forest (↑ mayor = más aporte)")
+    ax2.set_xlabel("Importancia relativa (↑ mayor es mejor)")
+    ax2.legend(fontsize=8.0, loc="lower right", frameon=True)
+
+    plt.tight_layout()
+    _maybe_save(fig, save_path)
+    plt.show()
+
+
+def plot_binary_test_comparison(
+    y_bin_test: np.ndarray,
+    binary_test_res: dict[str, Any],
+    cm_left_name: str,
+    cm_right_name: str,
+    save_path: Path | None = None,
+) -> None:
+    """Grilla 2x2: ranking TEST, curvas ROC y dos matrices de confusión clave."""
+    from sklearn.metrics import confusion_matrix
+
+    bench = binary_test_res["benchmark_test_df"].iloc[::-1]
+    fig, axes = plt.subplots(2, 2, figsize=(16.8, 11.4))
+
+    # [0,0] Ranking F1, Recall, Precision, AUC
+    ax0 = axes[0, 0]
+    y = np.arange(len(bench))
+    h = 0.25
+    ax0.barh(y + h, bench["F1"], height=h, color="#16A34A", label="F1-Score (↑)")
+    ax0.barh(y, bench["Recall"], height=h, color="#DC2626", alpha=0.85, label="Recall (↑)")
+    ax0.barh(y - h, bench["Precision"], height=h, color="#2563EB", alpha=0.85, label="Precision (↑)")
+    for i, (_, r) in enumerate(bench.iterrows()):
+        ax0.text(max(r["F1"], r["Recall"], r["Precision"]) + 0.012, i, f"F1={r['F1']:.3f}", va="center", fontsize=7.5)
+    ax0.set_yticks(y)
+    ax0.set_yticklabels(bench["modelo"], fontsize=7.9)
+    ax0.set_xlim(0.0, 1.12)
+    ax0.set_title("TEST Premium (Top 10%): F1, Recall y Precision (↑ mayor es mejor)")
+    ax0.set_xlabel("Métrica en test (↑ mayor es mejor)")
+    ax0.legend(fontsize=8.0, loc="lower right", frameon=True)
+
+    # [0,1] Curvas ROC
+    ax1 = axes[0, 1]
+    roc_keys = [
+        k for k in ["XGBoost (estándar)", "XGBoost (balanceado)", "Gradient Boosting", "Random Forest", "Regresión Logística", "Regresor 05 + corte p90"]
+        if k in binary_test_res["roc_data"]
+    ]
+    roc_colors = ["#16A34A", "#0D9488", "#2563EB", "#F59E0B", "#8B5CF6", "#DC2626"]
+    for k, col in zip(roc_keys, roc_colors):
+        fpr, tpr, auc_v = binary_test_res["roc_data"][k]
+        ls = "--" if k.startswith("Regresor 05") else "-"
+        ax1.plot(fpr, tpr, lw=1.9, ls=ls, color=col, label=f"{k} (AUC={auc_v:.4f})")
+    ax1.plot([0, 1], [0, 1], ls=":", lw=1.2, color="#64748B", label="Azar (AUC=0.5000)")
+    ax1.set_title("Curvas ROC en TEST — is_premium_p90 (↑ AUC mayor es mejor)")
+    ax1.set_xlabel("Tasa de Falsos Positivos (1 − Specificity)")
+    ax1.set_ylabel("Tasa de Verdaderos Positivos (Recall)")
+    ax1.legend(fontsize=7.9, loc="lower right", frameon=True)
+
+    # [1,0] y [1,1] Matrices de confusión
+    for ax_cm, m_name in [(axes[1, 0], cm_left_name), (axes[1, 1], cm_right_name)]:
+        preds = binary_test_res["test_preds"][m_name]
+        cm = confusion_matrix(y_bin_test, preds, labels=[0, 1])
+        tn, fp, fn, tp = cm.ravel()
+        rec = tp / max(tp + fn, 1)
+        prec = tp / max(tp + fp, 1)
+        spec = tn / max(tn + fp, 1)
+        f1 = 2 * prec * rec / max(prec + rec, 1e-12)
+        cm_pct = cm / cm.sum(axis=1, keepdims=True)
+        labels = np.array([[f"{cm[i,j]:,}\n({100*cm_pct[i,j]:.1f}%)" for j in range(2)] for i in range(2)])
+        sns.heatmap(
+            cm_pct,
+            annot=labels,
+            fmt="",
+            cmap="Blues",
+            vmin=0.0,
+            vmax=1.0,
+            cbar=False,
+            ax=ax_cm,
+            xticklabels=["Pred: No Prem.", "Pred: Premium"],
+            yticklabels=["Real: No Prem.", "Real: Premium"],
+            annot_kws={"fontsize": 10.5, "weight": "bold"},
+        )
+        ax_cm.set_title(f"{m_name}\nF1={f1:.3f} | Recall={rec:.3f} | Prec={prec:.3f} | Spec={spec:.3f}", fontsize=10.2)
+
+    plt.tight_layout()
+    _maybe_save(fig, save_path)
+    plt.show()
+
+
+def plot_multiclass_and_residual_note(
+    y_seg_test: np.ndarray,
+    mc_res: dict[str, Any],
+    reg_preds_test: pd.DataFrame,
+    save_path: Path | None = None,
+) -> None:
+    """Grilla 1x3: comparativa multiclase rent_segment vs 05, matriz 3x3 y residuos % de 05."""
+    fig, axes = plt.subplots(1, 3, figsize=(19.5, 5.7))
+
+    # [0] Accuracy y F1 Macro
+    ax0 = axes[0]
+    mdf = mc_res["benchmark_test_df"].iloc[::-1]
+    y = np.arange(len(mdf))
+    h = 0.34
+    ax0.barh(y + h / 2, mdf["Accuracy"], height=h, color="#4C78A8", label="Accuracy (↑)")
+    ax0.barh(y - h / 2, mdf["F1_macro"], height=h, color="#16A34A", label="F1 Macro (↑)")
+    for i, (_, r) in enumerate(mdf.iterrows()):
+        ax0.text(float(r["F1_macro"]) + 0.004, i - h / 2, f"{r['F1_macro']:.4f}", va="center", fontsize=7.8)
+        ax0.text(float(r["Accuracy"]) + 0.004, i + h / 2, f"{r['Accuracy']:.4f}", va="center", fontsize=7.8)
+    ax0.set_yticks(y)
+    ax0.set_yticklabels(mdf["modelo"], fontsize=8.3)
+    ax0.set_xlim(max(0.65, float(mdf["F1_macro"].min()) - 0.05), 1.02)
+    ax0.set_title("TEST rent_segment (3 clases) vs Regresor 05 (↑ mayor es mejor)")
+    ax0.set_xlabel("Métrica en test (↑ mayor es mejor)")
+    ax0.legend(fontsize=8.0, loc="lower right", frameon=True)
+
+    # [1] Matriz de confusión 3x3 mejor clasificador directo
+    ax1 = axes[1]
+    best_mc = mc_res["best_direct_model"]
+    cm = mc_res["confusion_matrices"][best_mc]
+    cm_pct = cm / cm.sum(axis=1, keepdims=True)
+    annot = np.array([[f"{cm[i,j]:,}\n({100*cm_pct[i,j]:.1f}%)" for j in range(3)] for i in range(3)])
+    cls_lbls = ["Bajo", "Medio", "Alto"]
+    sns.heatmap(
+        cm_pct,
+        annot=annot,
+        fmt="",
+        cmap="Greens",
+        vmin=0.0,
+        vmax=1.0,
+        cbar=False,
+        ax=ax1,
+        xticklabels=[f"Pred: {c}" for c in cls_lbls],
+        yticklabels=[f"Real: {c}" for c in cls_lbls],
+        annot_kws={"fontsize": 9.2, "weight": "bold"},
+    )
+    ax1.set_title(f"Matriz de Confusión 3×3 — {best_mc}\n(diagonal más alta = mejor)")
+
+    # [2] Residuo relativo del regresor 05 (oportunidad vs sobreprecio)
+    ax2 = axes[2]
+    err_pct = 100.0 * (reg_preds_test[TARGET] - reg_preds_test["pred_rub_segmentado_log"]) / reg_preds_test["pred_rub_segmentado_log"]
+    err_clip = np.clip(err_pct, -50, 50)
+    ax2.hist(err_clip, bins=55, color="#64748B", alpha=0.72, edgecolor="white", linewidth=0.4)
+    n_opp = int((err_pct < -15).sum())
+    n_over = int((err_pct > 15).sum())
+    ax2.axvline(-15, color="#16A34A", ls="--", lw=1.7, label=f"Oportunidad < −15%: {n_opp} ({100*n_opp/len(err_pct):.1f}%)")
+    ax2.axvline(15, color="#DC2626", ls="--", lw=1.7, label=f"Sobreprecio > +15%: {n_over} ({100*n_over/len(err_pct):.1f}%)")
+    ax2.axvline(0, color="#0F172A", ls=":", lw=1.2)
+    ax2.set_title("Por qué gangas/sobreprecios salen del residuo de 05 (no de X)")
+    ax2.set_xlabel("Diferencia relativa: (publicado − pred_05) / pred_05 (%)")
+    ax2.set_ylabel("Cantidad de avisos en test")
+    ax2.legend(fontsize=7.8, loc="upper right", frameon=True)
+
+    plt.tight_layout()
+    _maybe_save(fig, save_path)
+    plt.show()
+
+
