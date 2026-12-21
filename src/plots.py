@@ -629,62 +629,116 @@ CLUSTER_PALETTE = ["#D62728", "#FF7F0E", "#2CA02C", "#1F77B4", "#9467BD", "#8C56
 
 
 def plot_clustering_k_criteria(
-    crit_df: pd.DataFrame, chosen_k: int = 5, save_path: Path | None = None
+    crit_df: pd.DataFrame,
+    chosen_k: int = 5,
+    weights: dict[str, float] | None = None,
+    save_path: Path | None = None,
 ) -> None:
-    """Grilla 2x3 con los 7 criterios de selección de K sobre Mkt_3D."""
-    fig, axes = plt.subplots(2, 3, figsize=(18.0, 9.6))
-    k_all = crit_df["K"].to_numpy()
-    sub2 = crit_df[crit_df["K"] >= 2]
-    k2 = sub2["K"].to_numpy()
+    """Grilla 2x4: criterios ponderados (arriba), apoyo, Dunn informativo y score final (abajo)."""
+    w = weights or {
+        "WCSS_TSS_pct": 0.30,
+        "silhouette": 0.30,
+        "ari_boot_mean": 0.30,
+        "bic": 0.10,
+        "dunn": 0.00,
+    }
+    w_pct = lambda key: f"{100.0 * w.get(key, 0.0):.0f}%"
 
-    # [0,0] Codo: WCSS (↓) + % BSS/TSS (↑)
+    fig, axes = plt.subplots(2, 4, figsize=(22.0, 9.8))
+    k_all = crit_df["K"].to_numpy()
+    sub2 = crit_df[crit_df["K"] >= 2].copy()
+    k2 = sub2["K"].to_numpy()
+    wcss_tss = (
+        crit_df["WCSS_TSS_pct"].to_numpy(dtype=float)
+        if "WCSS_TSS_pct" in crit_df.columns
+        else (100.0 - crit_df["BSS_TSS_pct"].to_numpy(dtype=float))
+    )
+    delta_drop = -np.diff(wcss_tss)
+
+    # [0,0] Codo: WCSS/TSS (%, ↓) + caída marginal por paso K-1 -> K
     ax0 = axes[0, 0]
-    ax0.plot(k_all, crit_df["WCSS"] / 1000.0, "o-", color="#1F77B4", lw=2.0, label="WCSS (miles, ↓)")
-    ax0.axvline(chosen_k, color="#D62728", ls="--", lw=1.2, alpha=0.8)
     ax0_r = ax0.twinx()
     ax0_r.spines["top"].set_visible(False)
-    ax0_r.plot(k_all, crit_df["BSS_TSS_pct"], "s--", color="#FF7F0E", lw=1.6, label="% BSS / TSS (↑)")
-    ax0.set_title("1. Codo: WCSS (↓) y BSS/TSS (↑) — buscar quiebre")
+    ax0_r.bar(k2, delta_drop, width=0.52, color="#FF7F0E", alpha=0.28, label="Caída Δ WCSS/TSS (pp)")
+    ax0.plot(k_all, wcss_tss, "o-", color="#1F77B4", lw=2.1, zorder=4, label="WCSS/TSS (%, ↓ mejor)")
+    ax0.axvline(chosen_k, color="#D62728", ls="--", lw=1.2, alpha=0.85, zorder=3)
+    ax0.set_title(f"1. Codo: WCSS/TSS (↓) [peso {w_pct('WCSS_TSS_pct')}]")
     ax0.set_xlabel("Número de clústeres K")
-    ax0.set_ylabel("WCSS (miles, ↓ mejor)", color="#1F77B4")
-    ax0_r.set_ylabel("Varianza explicada BSS/TSS (%, ↑ mejor)", color="#FF7F0E")
+    ax0.set_ylabel("WCSS / TSS (%, ↓ mejor)", color="#1F77B4")
+    ax0_r.set_ylabel("Caída marginal Δ (pp)", color="#C96408")
+    ax0_r.set_ylim(0, float(np.max(delta_drop)) * 1.25)
     h1, l1 = ax0.get_legend_handles_labels()
     h2, l2 = ax0_r.get_legend_handles_labels()
-    ax0.legend(h1 + h2, l1 + l2, fontsize=8, loc="center right", frameon=True)
+    ax0.legend(h1 + h2, l1 + l2, fontsize=7.8, loc="upper right", frameon=True)
 
     # [0,1] Silueta media (↑) + % puntos negativos (↓)
     ax1 = axes[0, 1]
-    ax1.plot(k2, sub2["silhouette"], "o-", color="#2CA02C", lw=2.0, label="Silueta media (↑ mejor)")
-    ax1.axvline(chosen_k, color="#D62728", ls="--", lw=1.2, alpha=0.8)
+    ax1.plot(k2, sub2["silhouette"], "o-", color="#2CA02C", lw=2.1, label="Silueta media (↑ mejor)")
+    ax1.axvline(chosen_k, color="#D62728", ls="--", lw=1.2, alpha=0.85)
     ax1_r = ax1.twinx()
     ax1_r.spines["top"].set_visible(False)
     ax1_r.plot(k2, sub2["neg_sil_pct"], "s--", color="#D62728", lw=1.6, label="% s(i) < 0 (↓ mejor)")
-    ax1.set_title("2. Silueta media (↑ mejor) y % en disputa (↓ mejor)")
+    ax1.set_title(f"2. Silueta (↑) y % en disputa (↓) [peso {w_pct('silhouette')}]")
     ax1.set_xlabel("Número de clústeres K")
     ax1.set_ylabel("Silueta promedio (↑ mejor)", color="#2CA02C")
     ax1_r.set_ylabel("Puntos con s(i) < 0 (%, ↓ mejor)", color="#D62728")
     h1, l1 = ax1.get_legend_handles_labels()
     h2, l2 = ax1_r.get_legend_handles_labels()
-    ax1.legend(h1 + h2, l1 + l2, fontsize=8, loc="upper right", frameon=True)
+    ax1.legend(h1 + h2, l1 + l2, fontsize=7.8, loc="upper right", frameon=True)
 
-    # [0,2] Calinski-Harabasz (↑) y Davies-Bouldin (↓)
+    # [0,2] Estabilidad Bootstrap ARI (↑) y APN (↓)
     ax2 = axes[0, 2]
-    ax2.plot(k2, sub2["calinski_harabasz"] / 1000.0, "o-", color="#9467BD", lw=2.0, label="Calinski-Harabasz (miles, ↑ mejor)")
-    ax2.axvline(chosen_k, color="#D62728", ls="--", lw=1.2, alpha=0.8)
+    ax2.errorbar(
+        k2,
+        sub2["ari_boot_mean"],
+        yerr=sub2["ari_boot_std"],
+        fmt="o-",
+        color="#2CA02C",
+        capsize=3.5,
+        lw=2.1,
+        label="ARI bootstrap (↑ mejor)",
+    )
+    ax2.axvline(chosen_k, color="#D62728", ls="--", lw=1.2, alpha=0.85)
     ax2_r = ax2.twinx()
     ax2_r.spines["top"].set_visible(False)
-    ax2_r.plot(k2, sub2["davies_bouldin"], "s--", color="#8C564B", lw=1.6, label="Davies-Bouldin (↓ mejor)")
-    ax2.set_title("3–4. Calinski-Harabasz (↑ mejor) y Davies-Bouldin (↓ mejor)")
+    ax2_r.plot(k2, sub2["apn_boot"] * 100.0, "s--", color="#FF7F0E", lw=1.6, label="% no-solape APN (↓ mejor)")
+    ax2.set_title(f"3. Estabilidad Bootstrap: ARI (↑) [peso {w_pct('ari_boot_mean')}]")
     ax2.set_xlabel("Número de clústeres K")
-    ax2.set_ylabel("Calinski-Harabasz (miles, ↑ mejor)", color="#9467BD")
-    ax2_r.set_ylabel("Davies-Bouldin (↓ mejor)", color="#8C564B")
+    ax2.set_ylabel("ARI promedio (↑ mejor)", color="#2CA02C")
+    ax2_r.set_ylabel("APN (% cambio etiqueta, ↓ mejor)", color="#C96408")
+    ax2.set_ylim(0.55, 1.03)
     h1, l1 = ax2.get_legend_handles_labels()
     h2, l2 = ax2_r.get_legend_handles_labels()
-    ax2.legend(h1 + h2, l1 + l2, fontsize=8, loc="upper right", frameon=True)
+    ax2.legend(h1 + h2, l1 + l2, fontsize=7.6, loc="lower center", ncol=2, frameon=True)
 
-    # [1,0] Estadístico Gap ± sK (↑)
-    ax3 = axes[1, 0]
-    ax3.errorbar(
+    # [0,3] Criterios BIC y AIC (↓, peso bajo)
+    ax3 = axes[0, 3]
+    ax3.plot(k_all, crit_df["bic"] / 1000.0, "o-", color="#D62728", lw=2.1, label="BIC (miles, ↓ mejor)")
+    ax3.plot(k_all, crit_df["aic"] / 1000.0, "s--", color="#9467BD", lw=1.6, label="AIC (miles, ↓ mejor)")
+    ax3.axvline(chosen_k, color="#D62728", ls="--", lw=1.2, alpha=0.85)
+    ax3.set_title(f"4. BIC y AIC (↓) [peso BIC {w_pct('bic')}, bajo]")
+    ax3.set_xlabel("Número de clústeres K")
+    ax3.set_ylabel("Criterio de información (miles, ↓ mejor)")
+    ax3.legend(fontsize=7.8, loc="upper right", frameon=True)
+
+    # [1,0] Calinski-Harabasz (↑) y Davies-Bouldin (↓) [apoyo]
+    ax4 = axes[1, 0]
+    ax4.plot(k2, sub2["calinski_harabasz"] / 1000.0, "o-", color="#9467BD", lw=2.0, label="CH (miles, ↑ mejor)")
+    ax4.axvline(chosen_k, color="#D62728", ls="--", lw=1.2, alpha=0.85)
+    ax4_r = ax4.twinx()
+    ax4_r.spines["top"].set_visible(False)
+    ax4_r.plot(k2, sub2["davies_bouldin"], "s--", color="#8C564B", lw=1.6, label="DB (↓ mejor)")
+    ax4.set_title("5. Calinski-Harabasz (↑) y DB (↓) [apoyo]")
+    ax4.set_xlabel("Número de clústeres K")
+    ax4.set_ylabel("Calinski-Harabasz (miles, ↑ mejor)", color="#9467BD")
+    ax4_r.set_ylabel("Davies-Bouldin (↓ mejor)", color="#8C564B")
+    h1, l1 = ax4.get_legend_handles_labels()
+    h2, l2 = ax4_r.get_legend_handles_labels()
+    ax4.legend(h1 + h2, l1 + l2, fontsize=7.8, loc="upper right", frameon=True)
+
+    # [1,1] Estadístico Gap ± sK (↑) [apoyo]
+    ax5 = axes[1, 1]
+    ax5.errorbar(
         k_all,
         crit_df["gap"],
         yerr=crit_df["gap_sK"],
@@ -696,50 +750,74 @@ def plot_clustering_k_criteria(
         label="Gap(K) ± s_K",
     )
     row_c = crit_df.loc[crit_df["K"] == chosen_k].iloc[0]
-    ax3.scatter([chosen_k], [row_c["gap"]], s=140, color="#D62728", zorder=5, label=f"Máximo + regla 1-SE: K={chosen_k}")
-    ax3.axvline(chosen_k, color="#D62728", ls="--", lw=1.2, alpha=0.8)
-    ax3.set_title("5. Estadístico Gap (↑ mayor es mejor, regla 1-SE)")
-    ax3.set_xlabel("Número de clústeres K")
-    ax3.set_ylabel("Gap(K) (↑ mejor)")
-    ax3.legend(fontsize=8.2, loc="lower right", frameon=True)
-
-    # [1,1] Estabilidad Bootstrap ARI (↑) y APN (↓)
-    ax4 = axes[1, 1]
-    ax4.errorbar(
-        k2,
-        sub2["ari_boot_mean"],
-        yerr=sub2["ari_boot_std"],
-        fmt="o-",
-        color="#2CA02C",
-        capsize=3.5,
-        lw=2.0,
-        label="ARI bootstrap (↑ mejor)",
-    )
-    ax4.axvline(chosen_k, color="#D62728", ls="--", lw=1.2, alpha=0.8)
-    ax4_r = ax4.twinx()
-    ax4_r.spines["top"].set_visible(False)
-    ax4_r.plot(k2, sub2["apn_boot"] * 100.0, "s--", color="#FF7F0E", lw=1.6, label="% no-solape APN (↓ mejor)")
-    ax4.set_title("6. Estabilidad Bootstrap: ARI (↑ mejor) y APN (↓ mejor)")
-    ax4.set_xlabel("Número de clústeres K")
-    ax4.set_ylabel("ARI promedio (↑ mejor)", color="#2CA02C")
-    ax4_r.set_ylabel("APN (% cambio etiqueta, ↓ mejor)", color="#FF7F0E")
-    h1, l1 = ax4.get_legend_handles_labels()
-    h2, l2 = ax4_r.get_legend_handles_labels()
-    ax4.legend(h1 + h2, l1 + l2, fontsize=8, loc="center right", frameon=True)
-
-    # [1,2] Criterios BIC y AIC (↓)
-    ax5 = axes[1, 2]
-    ax5.plot(k_all, crit_df["bic"] / 1000.0, "o-", color="#D62728", lw=2.0, label="BIC (miles, ↓ mejor)")
-    ax5.plot(k_all, crit_df["aic"] / 1000.0, "s--", color="#9467BD", lw=1.6, label="AIC (miles, ↓ mejor)")
-    ax5.axvline(chosen_k, color="#D62728", ls="--", lw=1.2, alpha=0.8)
-    ax5.set_title("7. Criterios BIC y AIC (↓ menor es mejor)")
+    ax5.scatter([chosen_k], [row_c["gap"]], s=130, color="#D62728", zorder=5, label=f"Máximo + regla 1-SE: K={chosen_k}")
+    ax5.axvline(chosen_k, color="#D62728", ls="--", lw=1.2, alpha=0.85)
+    ax5.set_title("6. Estadístico Gap (↑, regla 1-SE) [apoyo]")
     ax5.set_xlabel("Número de clústeres K")
-    ax5.set_ylabel("Criterio de información (miles, ↓ mejor)")
-    ax5.legend(fontsize=8.2, loc="upper right", frameon=True)
+    ax5.set_ylabel("Gap(K) (↑ mejor)")
+    ax5.legend(fontsize=7.8, loc="lower right", frameon=True)
+
+    # [1,2] Índice de Dunn (↑) [informativo, peso 0%]
+    ax6 = axes[1, 2]
+    ax6.plot(k2, sub2["dunn"], "o-", color="#7F7F7F", lw=2.0, label="Dunn (↑, peso 0%)")
+    ax6.axvline(chosen_k, color="#D62728", ls="--", lw=1.2, alpha=0.85)
+    dunn_max = float(np.nanmax(sub2["dunn"]))
+    ax6.set_ylim(0.0, max(0.020, dunn_max * 1.45))
+    ax6.text(
+        0.50,
+        0.80,
+        "Informativo (peso 0%):\ncolapsa cerca de 0,01 por\nanillos concéntricos contiguos",
+        transform=ax6.transAxes,
+        ha="center",
+        va="center",
+        fontsize=8.0,
+        color="#7A4F01",
+        bbox=dict(boxstyle="round,pad=0.35", facecolor="#FFF3CD", edgecolor="#D39E00", alpha=0.92),
+    )
+    ax6.set_title(f"7. Índice de Dunn (↑) [informativo, peso {w_pct('dunn')}]")
+    ax6.set_xlabel("Número de clústeres K")
+    ax6.set_ylabel("Dunn = min inter / max diám. (↑)")
+    ax6.legend(fontsize=7.8, loc="lower right", frameon=True)
+
+    # [1,3] Score compuesto ponderado (↑ mejor)
+    ax7 = axes[1, 3]
+    scores = sub2["score_ponderado"].to_numpy(dtype=float)
+    colors = ["#D62728" if int(kv) == chosen_k else "#4C78A8" for kv in k2]
+    bars = ax7.bar(k2, scores, color=colors, width=0.62, edgecolor="#222222", linewidth=0.6)
+    for rect, val in zip(bars, scores):
+        ax7.text(
+            rect.get_x() + rect.get_width() / 2.0,
+            val + 0.02,
+            f"{val:.3f}",
+            ha="center",
+            va="bottom",
+            fontsize=8.0,
+            weight="bold" if abs(val - float(np.max(scores))) < 1e-6 else "normal",
+        )
+    ax7.set_ylim(0.0, 1.16)
+    ax7.set_title("8. Score compuesto ponderado (↑ mejor)")
+    ax7.set_xlabel("Número de clústeres K")
+    ax7.set_ylabel("Score [0, 1] (↑ mejor)")
+    ax7.text(
+        0.50,
+        0.96,
+        f"WCSS/TSS {w_pct('WCSS_TSS_pct')} · Sil {w_pct('silhouette')} · ARI {w_pct('ari_boot_mean')} · BIC {w_pct('bic')} · Dunn {w_pct('dunn')}",
+        transform=ax7.transAxes,
+        ha="center",
+        va="top",
+        fontsize=7.6,
+        color="#333333",
+    )
 
     for ax in axes.ravel():
-        ax.set_xticks(k_all if ax in (axes[0, 0], axes[1, 0], axes[1, 2]) else k2)
+        ax.set_xticks(k_all if ax in (axes[0, 0], axes[0, 3], axes[1, 1]) else k2)
 
+    fig.suptitle(
+        "Selección de K en Mkt_3D — fila superior: criterios ponderados; fila inferior: apoyo, Dunn informativo y score final (↑ mejor / ↓ mejor)",
+        y=1.01,
+        fontweight="bold",
+        fontsize=12.5,
+    )
     plt.tight_layout()
     _maybe_save(fig, save_path)
     plt.show()
@@ -749,42 +827,79 @@ def plot_k_scatter_comparison(
     vis_tsne2: np.ndarray,
     k_partitions: dict[int, dict[str, Any]],
     crit_df: pd.DataFrame,
+    vis_pca2: np.ndarray | None = None,
+    pca_var_ratio: list[float] | tuple[float, float] | None = None,
     save_path: Path | None = None,
+    save_path_pca: Path | None = None,
 ) -> None:
-    """Grilla 2x2 de scatter t-SNE 2D para K=2, 3, 4 y 5 con métricas de calidad (↑/↓)."""
+    """Genera grillas 2x2 separadas para comparar K: t-SNE 2D y (opcional) PCA 2D."""
     ks = sorted(k_partitions.keys())
-    fig, axes = plt.subplots(2, 2, figsize=(15.8, 10.6))
     crit_map = crit_df.set_index("K")
 
-    for ax, k in zip(axes.ravel(), ks):
-        part = k_partitions[k]
-        lbl = part["labels_vis"]
-        sil = float(part["sil_mean"])
-        neg = float(part["neg_pct"])
-        ari = float(crit_map.loc[k, "ari_boot_mean"])
-        for cid in range(k):
-            mask = lbl == cid
-            ax.scatter(
-                vis_tsne2[mask, 0],
-                vis_tsne2[mask, 1],
-                s=11,
-                alpha=0.58,
-                color=CLUSTER_PALETTE[cid % len(CLUSTER_PALETTE)],
-                label=f"C{cid}",
+    def _render_grid(
+        coords: np.ndarray,
+        xlabel: str,
+        ylabel: str,
+        suptitle: str,
+        out_path: Path | None,
+    ) -> None:
+        fig, axes = plt.subplots(2, 2, figsize=(15.8, 10.6))
+        for ax, k in zip(axes.ravel(), ks):
+            part = k_partitions[k]
+            lbl = part["labels_vis"]
+            sil = float(part["sil_mean"])
+            neg = float(part["neg_pct"])
+            ari = float(crit_map.loc[k, "ari_boot_mean"])
+            wcss_tss = (
+                float(crit_map.loc[k, "WCSS_TSS_pct"])
+                if "WCSS_TSS_pct" in crit_map.columns
+                else float(100.0 - crit_map.loc[k, "BSS_TSS_pct"])
             )
-        ax.set_title(f"K = {k} | Sil (↑)={sil:.3f} | s<0 (↓)={neg:.1f}% | ARI (↑)={ari:.3f}")
-        ax.set_xlabel("t-SNE 1")
-        ax.set_ylabel("t-SNE 2")
-        ax.legend(fontsize=8.0, markerscale=1.4, loc="upper left", ncol=2, frameon=True)
+            for cid in range(k):
+                mask = lbl == cid
+                ax.scatter(
+                    coords[mask, 0],
+                    coords[mask, 1],
+                    s=11,
+                    alpha=0.58,
+                    color=CLUSTER_PALETTE[cid % len(CLUSTER_PALETTE)],
+                    label=f"C{cid}",
+                )
+            ax.set_title(
+                f"K = {k} | WCSS/TSS (↓)={wcss_tss:.1f}% | Sil (↑)={sil:.3f} | ARI (↑)={ari:.3f} | s<0 (↓)={neg:.1f}%",
+                fontsize=10.2,
+            )
+            ax.set_xlabel(xlabel)
+            ax.set_ylabel(ylabel)
+            ax.legend(fontsize=8.2, markerscale=1.4, loc="upper left", ncol=2, frameon=True)
 
-    fig.suptitle(
-        "Comparativa visual por scatter t-SNE 2D (Mkt_3D) según K — ↑ Silueta/ARI mejor, ↓ % s<0 mejor",
-        y=1.01,
-        fontweight="bold",
+        fig.suptitle(suptitle, y=1.01, fontweight="bold", fontsize=12.2)
+        plt.tight_layout()
+        _maybe_save(fig, out_path)
+        plt.show()
+
+    _render_grid(
+        vis_tsne2,
+        "t-SNE 1",
+        "t-SNE 2",
+        "Comparativa visual por scatter t-SNE 2D (no lineal, Mkt_3D) según K — ↑ Silueta/ARI mejor, ↓ WCSS/TSS y % s<0 mejor",
+        save_path,
     )
-    plt.tight_layout()
-    _maybe_save(fig, save_path)
-    plt.show()
+
+    if vis_pca2 is not None:
+        if pca_var_ratio is not None and len(pca_var_ratio) == 2:
+            pc1_lbl = f"PC1 ({100.0 * pca_var_ratio[0]:.1f}% var.)"
+            pc2_lbl = f"PC2 ({100.0 * pca_var_ratio[1]:.1f}% var.)"
+            var_note = f"{100.0 * sum(pca_var_ratio):.1f}% var. acum., omite PC3={100.0 * (1.0 - sum(pca_var_ratio)):.1f}%"
+        else:
+            pc1_lbl, pc2_lbl, var_note = "PC1", "PC2", "proyección lineal"
+        _render_grid(
+            vis_pca2,
+            pc1_lbl,
+            pc2_lbl,
+            f"Comparativa visual por scatter PCA 2D (lineal, {var_note}) según K — ↑ Silueta/ARI mejor, ↓ WCSS/TSS y % s<0 mejor",
+            save_path_pca,
+        )
 
 
 def _draw_silhouette_bars(

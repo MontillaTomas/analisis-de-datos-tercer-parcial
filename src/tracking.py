@@ -223,7 +223,8 @@ def log_pipeline_runs_to_mlflow(
             dicts={"clustering_manifest.json": clust_manifest},
             artifact_paths=[
                 figures_dir / "17_clustering_criterios_k.png",
-                figures_dir / "18_clustering_comparativa_visual_k.png",
+                figures_dir / "18a_clustering_comparativa_visual_k_tsne.png",
+                figures_dir / "18b_clustering_comparativa_visual_k_pca.png",
                 figures_dir / "19_clustering_silueta_y_ejes.png",
                 figures_dir / "20_clustering_gis_y_algoritmos.png",
                 figures_dir / "21_clustering_perfiles_y_test.png",

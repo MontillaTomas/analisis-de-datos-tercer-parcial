@@ -33,6 +33,18 @@ MARKET_CLUSTER_COLS = ["log_area_z", "log_center_z", "log_metro_z"]
 GEOMARKET_CLUSTER_COLS = [*MARKET_CLUSTER_COLS, "lat_z", "lon_z"]
 GEO_RAW_COLS = ["lat", "lon"]
 
+# Ponderación orientada a geografía radial/anillos concéntricos:
+# WCSS/TSS, Silueta y ARI concentran 90% del peso; BIC aporta 10% (bajo);
+# Dunn queda en 0% (informativo) porque colapsa cerca de cero cuando el centro
+# y los anillos contiguos se tocan en la frontera.
+DEFAULT_K_WEIGHTS: dict[str, float] = {
+    "WCSS_TSS_pct": 0.30,
+    "silhouette": 0.30,
+    "ari_boot_mean": 0.30,
+    "bic": 0.10,
+    "dunn": 0.00,
+}
+
 
 def prepare_clustering_matrices(
     train_df: pd.DataFrame,
@@ -228,14 +240,157 @@ def _bootstrap_stability_for_k(
     }
 
 
+def _minmax_01(values: np.ndarray, higher_is_better: bool) -> np.ndarray:
+    arr = np.asarray(values, dtype=float)
+    span = float(np.nanmax(arr) - np.nanmin(arr))
+    if not np.isfinite(span) or span <= 0.0:
+        return np.zeros_like(arr, dtype=float)
+    norm = (arr - float(np.nanmin(arr))) / span
+    return norm if higher_is_better else (1.0 - norm)
+
+
+def _wcss_elbow_distance(k_all: np.ndarray, wcss_tss_pct: np.ndarray) -> np.ndarray:
+    """Distancia perpendicular de cada (K, WCSS/TSS) a la cuerda entre K=1 y K=Kmax."""
+    ks = np.asarray(k_all, dtype=float)
+    ys = np.asarray(wcss_tss_pct, dtype=float)
+    xn = _minmax_01(ks, higher_is_better=True)
+    yn = _minmax_01(ys, higher_is_better=True)
+    ab_x = xn[-1] - xn[0]
+    ab_y = yn[-1] - yn[0]
+    denom = float(np.hypot(ab_x, ab_y))
+    if denom <= 0.0:
+        return np.zeros_like(ks)
+    return np.abs(ab_x * (yn - yn[0]) - ab_y * (xn - xn[0])) / denom
+
+
+def score_k_candidates(
+    crit_df: pd.DataFrame,
+    weights: dict[str, float] | None = None,
+    wcss_mode: str = "raw",
+) -> tuple[pd.DataFrame, int]:
+    """Calcula el score compuesto ponderado para K >= 2 (↑ mejor) según pesos definidos."""
+    if wcss_mode not in {"raw", "elbow"}:
+        raise ValueError("wcss_mode debe ser 'raw' o 'elbow'.")
+    w = dict(DEFAULT_K_WEIGHTS if weights is None else weights)
+    total_w = float(sum(w.values()))
+    if total_w <= 0.0:
+        raise ValueError("La suma de pesos debe ser positiva.")
+    if abs(total_w - 1.0) > 1e-9:
+        w = {k: v / total_w for k, v in w.items()}
+
+    sub = crit_df[crit_df["K"] >= 2].copy().reset_index(drop=True)
+    wcss_ratio = (
+        sub["WCSS_TSS_pct"].to_numpy(dtype=float)
+        if "WCSS_TSS_pct" in sub.columns
+        else (100.0 - sub["BSS_TSS_pct"].to_numpy(dtype=float))
+    )
+    sub["WCSS_TSS_pct"] = np.round(wcss_ratio, 2)
+
+    if wcss_mode == "raw":
+        sub["norm_WCSS_TSS"] = _minmax_01(wcss_ratio, higher_is_better=False)
+    else:
+        full_ratio = (
+            crit_df["WCSS_TSS_pct"].to_numpy(dtype=float)
+            if "WCSS_TSS_pct" in crit_df.columns
+            else (100.0 - crit_df["BSS_TSS_pct"].to_numpy(dtype=float))
+        )
+        elbow_all = _wcss_elbow_distance(crit_df["K"].to_numpy(dtype=float), full_ratio)
+        elbow_k2 = elbow_all[crit_df["K"].to_numpy() >= 2]
+        sub["norm_WCSS_TSS"] = _minmax_01(elbow_k2, higher_is_better=True)
+
+    sub["norm_silhouette"] = _minmax_01(sub["silhouette"].to_numpy(dtype=float), higher_is_better=True)
+    sub["norm_ari"] = _minmax_01(sub["ari_boot_mean"].to_numpy(dtype=float), higher_is_better=True)
+    sub["norm_bic"] = _minmax_01(sub["bic"].to_numpy(dtype=float), higher_is_better=False)
+    sub["norm_dunn"] = _minmax_01(sub["dunn"].to_numpy(dtype=float), higher_is_better=True)
+
+    score = (
+        w.get("WCSS_TSS_pct", 0.0) * sub["norm_WCSS_TSS"]
+        + w.get("silhouette", 0.0) * sub["norm_silhouette"]
+        + w.get("ari_boot_mean", 0.0) * sub["norm_ari"]
+        + w.get("bic", 0.0) * sub["norm_bic"]
+        + w.get("dunn", 0.0) * sub["norm_dunn"]
+    )
+    sub["score_ponderado"] = np.round(score.to_numpy(dtype=float), 4)
+    sub["ranking"] = sub["score_ponderado"].rank(ascending=False, method="min").astype(int)
+    best_k = int(sub.loc[sub["score_ponderado"].idxmax(), "K"])
+    out_cols = [
+        "K",
+        "WCSS_TSS_pct",
+        "silhouette",
+        "ari_boot_mean",
+        "bic",
+        "dunn",
+        "norm_WCSS_TSS",
+        "norm_silhouette",
+        "norm_ari",
+        "norm_bic",
+        "norm_dunn",
+        "score_ponderado",
+        "ranking",
+    ]
+    return sub[out_cols].round(4), best_k
+
+
+def compare_k_weight_schemes(crit_df: pd.DataFrame) -> pd.DataFrame:
+    """Evalúa sensibilidad del K ganador bajo esquemas alternativos de ponderación."""
+    schemes: list[tuple[str, dict[str, float], str]] = [
+        ("Base (WCSS/TSS↓ 30%, Sil↑ 30%, ARI↑ 30%, BIC↓ 10%, Dunn 0%)", DEFAULT_K_WEIGHTS, "raw"),
+        (
+            "Curvatura codo (Codo↑ 30%, Sil↑ 30%, ARI↑ 30%, BIC↓ 10%, Dunn 0%)",
+            {"WCSS_TSS_pct": 0.30, "silhouette": 0.30, "ari_boot_mean": 0.30, "bic": 0.10, "dunn": 0.00},
+            "elbow",
+        ),
+        (
+            "Mayor peso WCSS/TSS (40%, Sil↑ 25%, ARI↑ 25%, BIC↓ 10%, Dunn 0%)",
+            {"WCSS_TSS_pct": 0.40, "silhouette": 0.25, "ari_boot_mean": 0.25, "bic": 0.10, "dunn": 0.00},
+            "raw",
+        ),
+        (
+            "Sin BIC (WCSS/TSS↓ 33%, Sil↑ 34%, ARI↑ 33%, BIC 0%, Dunn 0%)",
+            {"WCSS_TSS_pct": 0.33, "silhouette": 0.34, "ari_boot_mean": 0.33, "bic": 0.00, "dunn": 0.00},
+            "raw",
+        ),
+        (
+            "Dunn mínimo (WCSS/TSS↓ 30%, Sil↑ 30%, ARI↑ 28%, BIC↓ 8%, Dunn 4%)",
+            {"WCSS_TSS_pct": 0.30, "silhouette": 0.30, "ari_boot_mean": 0.28, "bic": 0.08, "dunn": 0.04},
+            "raw",
+        ),
+        (
+            "Pesos iguales incl. Dunn (20% c/u, WCSS/TSS↓)",
+            {"WCSS_TSS_pct": 0.20, "silhouette": 0.20, "ari_boot_mean": 0.20, "bic": 0.20, "dunn": 0.20},
+            "raw",
+        ),
+    ]
+    rows = []
+    for label, w_cfg, mode in schemes:
+        sc_df, best_k = score_k_candidates(crit_df, weights=w_cfg, wcss_mode=mode)
+        ordered = sc_df.sort_values("score_ponderado", ascending=False).reset_index(drop=True)
+        k2 = int(ordered.loc[1, "K"])
+        s1 = float(ordered.loc[0, "score_ponderado"])
+        s2 = float(ordered.loc[1, "score_ponderado"])
+        rows.append(
+            {
+                "esquema": label,
+                "modo_wcss": mode,
+                "K_ganador": best_k,
+                "score_1ro": round(s1, 4),
+                "K_2do": k2,
+                "score_2do": round(s2, 4),
+                "margen": round(s1 - s2, 4),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
 def evaluate_k_criteria(
     X: np.ndarray,
     k_max: int = 8,
     n_gap_refs: int = 25,
     n_boot: int = 12,
     seed: int = SEED,
+    weights: dict[str, float] | None = None,
 ) -> pd.DataFrame:
-    """Evalúa los 7 criterios de selección de K (Codo, Silueta, CH, DB, Gap, ARI/APN y BIC/AIC)."""
+    """Evalúa los criterios de selección de K (incluyendo WCSS/TSS y score compuesto ponderado)."""
     k_all = list(range(1, k_max + 1))
     gap_df = _compute_gap_statistic(X, k_all, n_refs=n_gap_refs, seed=seed).set_index("K")
     tss = float(np.sum((X - X.mean(axis=0)) ** 2))
@@ -244,11 +399,13 @@ def evaluate_k_criteria(
     for k in k_all:
         km = KMeans(n_clusters=k, init="k-means++", n_init=12, random_state=seed).fit(X)
         wcss = float(km.inertia_)
-        bss_tss = float(max(0.0, tss - wcss) / tss)
+        wcss_tss = float(min(1.0, max(0.0, wcss / tss)))
+        bss_tss = float(1.0 - wcss_tss)
         gmm_bic_fit = GaussianMixture(n_components=k, covariance_type="full", n_init=3, random_state=seed).fit(X)
         row: dict[str, Any] = {
             "K": k,
             "WCSS": round(wcss, 1),
+            "WCSS_TSS_pct": round(100.0 * wcss_tss, 2),
             "BSS_TSS_pct": round(100.0 * bss_tss, 2),
             "gap": float(gap_df.loc[k, "gap"]),
             "gap_sK": float(gap_df.loc[k, "gap_sK"]),
@@ -290,6 +447,12 @@ def evaluate_k_criteria(
         bool(i < len(df) - 1 and df.loc[i, "gap"] >= df.loc[i + 1, "gap"] - df.loc[i + 1, "gap_sK"])
         for i in range(len(df))
     ]
+    if k_max >= 2:
+        sc_df, _ = score_k_candidates(df, weights=weights, wcss_mode="raw")
+        score_map = sc_df.set_index("K")["score_ponderado"].to_dict()
+        df["score_ponderado"] = df["K"].map(score_map)
+    else:
+        df["score_ponderado"] = np.nan
     return df
 
 
@@ -529,7 +692,9 @@ def compute_silhouette_diagnostics(
     vis_idx = np.sort(rng.choice(len(train_df), size=min(sample_size, len(train_df)), replace=False))
     x_vis = x_tr[vis_idx]
 
-    vis_pca2 = PCA(n_components=2, random_state=seed).fit_transform(x_vis)
+    pca2_model = PCA(n_components=2, random_state=seed).fit(x_vis)
+    vis_pca2 = pca2_model.transform(x_vis)
+    vis_pca2_var_ratio = [round(float(v), 4) for v in pca2_model.explained_variance_ratio_]
     vis_tsne2 = TSNE(
         n_components=2,
         perplexity=35.0,
@@ -578,6 +743,7 @@ def compute_silhouette_diagnostics(
         "sil_k5_vals": k_partitions[5]["sil_vals"],
         "sil_k5_labels": k_partitions[5]["labels_vis"],
         "vis_pca2": vis_pca2,
+        "vis_pca2_var_ratio": vis_pca2_var_ratio,
         "vis_tsne2": vis_tsne2,
         "vis_labels": k_partitions[5]["labels_vis"],
         "id_to_label": id_to_label,
@@ -590,6 +756,7 @@ def fit_final_market_segmentation(
     gis_res: dict[str, Any],
     k_final: int = 5,
     seed: int = SEED,
+    k_selection_meta: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Ajusta el modelo final K-Means++ (Mkt_3D) en train y evalúa generalización en test sin fuga."""
     x_tr = train_df[MARKET_CLUSTER_COLS].to_numpy(dtype=float)
@@ -707,6 +874,8 @@ def fit_final_market_segmentation(
             "cluster_gis_zone",
         ],
     }
+    if k_selection_meta is not None:
+        manifest["k_selection"] = k_selection_meta
 
     return {
         "train_clustered": train_clustered,
