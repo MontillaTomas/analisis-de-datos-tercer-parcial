@@ -2040,3 +2040,247 @@ def plot_multiclass_and_residual_note(
     plt.show()
 
 
+def plot_c0_residual_diagnosis(
+    cluster_diag_df: pd.DataFrame,
+    c0_resid_res: dict[str, Any],
+    save_path: Path | None = None,
+) -> None:
+    """Grilla 1x3: priorización de C0, sesgo intradistrital y parábola temporal 2021-2026."""
+    fig, axes = plt.subplots(1, 3, figsize=(20.0, 5.8))
+
+    # [0] Comparativa C0..C4 (RMSE_log CV y MAE_RUB test)
+    ax0 = axes[0]
+    y = np.arange(len(cluster_diag_df))
+    colors = ["#DC2626" if int(c) == 0 else "#4C78A8" for c in cluster_diag_df["cluster_id"]]
+    ax0.barh(y, cluster_diag_df["RMSE_log_CV_05"], color=colors, alpha=0.88, height=0.62)
+    for i, r in cluster_diag_df.iterrows():
+        ax0.text(float(r["RMSE_log_CV_05"]) + 0.002, i, f"{r['RMSE_log_CV_05']:.4f} | MAE {r['MAE_RUB_test_05']:,.0f} RUB", va="center", fontsize=7.9)
+    ax0.set_yticks(y)
+    ax0.set_yticklabels([f"C{r['cluster_id']} ({r['prem_pct_train']:.0f}% Prem.)" for _, r in cluster_diag_df.iterrows()], fontsize=8.4)
+    ax0.set_xlim(0.0, float(cluster_diag_df["RMSE_log_CV_05"].max()) * 1.48)
+    ax0.invert_yaxis()
+    ax0.set_title("Error base de 05 por clúster (↓ menor es mejor)")
+    ax0.set_xlabel("RMSE_log OOF en train (C0 en rojo = mayor error)")
+
+    # [1] Residuales medios por distrito en C0 (top 6 positivos y bottom 6 negativos)
+    ax1 = axes[1]
+    ddf = c0_resid_res["by_district_df"]
+    show_d = pd.concat([ddf.head(6), ddf.tail(6)], ignore_index=True).iloc[::-1]
+    d_cols = ["#16A34A" if v < 0 else "#DC2626" for v in show_d["media"]]
+    ax1.barh(np.arange(len(show_d)), show_d["media"], color=d_cols, alpha=0.88, height=0.65)
+    ax1.axvline(0.0, color="#0F172A", lw=1.0)
+    for i, (_, r) in enumerate(show_d.iterrows()):
+        offset = 0.005 if r["media"] >= 0 else -0.005
+        ha = "left" if r["media"] >= 0 else "right"
+        ax1.text(float(r["media"]) + offset, i, f"{r['media']:+.3f} (n={int(r['n'])})", va="center", ha=ha, fontsize=7.4)
+    ax1.set_yticks(np.arange(len(show_d)))
+    ax1.set_yticklabels(show_d["district"], fontsize=8.1)
+    ax1.set_xlim(float(show_d["media"].min()) - 0.085, float(show_d["media"].max()) + 0.095)
+    ax1.set_title("C0: sesgo residual oculto por distrito (≈0 = mejor)")
+    ax1.set_xlabel("Residuo medio en log_rent (+subestima / −sobreestima)")
+
+    # [2] Parábola temporal year_posted en C0
+    ax2 = axes[2]
+    ydf = c0_resid_res["by_year_df"]
+    ax2.plot(ydf["year_posted"], ydf["media"], marker="o", ms=7, lw=2.2, color="#2563EB")
+    ax2.axhline(0.0, color="#DC2626", ls="--", lw=1.2)
+    ax2.fill_between(ydf["year_posted"], 0.0, ydf["media"], where=ydf["media"] >= 0, color="#FCA5A5", alpha=0.35, interpolate=True)
+    ax2.fill_between(ydf["year_posted"], 0.0, ydf["media"], where=ydf["media"] < 0, color="#93C5FD", alpha=0.35, interpolate=True)
+    for _, r in ydf.iterrows():
+        ax2.annotate(f"{r['media']:+.3f}", (r["year_posted"], r["media"]), textcoords="offset points", xytext=(0, 8 if r["media"] >= 0 else -13), ha="center", fontsize=8.0)
+    ax2.set_ylim(float(ydf["media"].min()) - 0.02, float(ydf["media"].max()) + 0.02)
+    ax2.set_title("C0: curvatura temporal residual (U invertida, ≈0 = mejor)")
+    ax2.set_xlabel("Año de publicación (year_posted)")
+    ax2.set_ylabel("Residuo medio en log_rent")
+
+    plt.tight_layout()
+    _maybe_save(fig, save_path)
+    plt.show()
+
+
+def plot_c0_regression_ablations(
+    abl_df: pd.DataFrame,
+    c0_test_df: pd.DataFrame,
+    c0_oof_base: np.ndarray,
+    c0_oof_best: np.ndarray,
+    y_c0_train_log: np.ndarray,
+    save_path: Path | None = None,
+) -> None:
+    """Grilla 1x3: ablaciones en CV, 8 familias en TEST y densidad residual antes vs después en C0."""
+    fig, axes = plt.subplots(1, 3, figsize=(20.2, 5.8))
+
+    # [0] Ablaciones en CV
+    ax0 = axes[0]
+    adf = abl_df.iloc[::-1]
+    y0 = np.arange(len(adf))
+    cols0 = ["#16A34A" if i == int(np.argmin(adf["RMSE_log"])) else "#4C78A8" for i in range(len(adf))]
+    ax0.barh(y0, adf["RMSE_log"], color=cols0, alpha=0.9, height=0.64)
+    for i, (_, r) in enumerate(adf.iterrows()):
+        ax0.text(float(r["RMSE_log"]) + 0.0015, i, f"{r['RMSE_log']:.4f} | {r['MAE_RUB']:,.0f} RUB", va="center", fontsize=7.6)
+    ax0.set_yticks(y0)
+    ax0.set_yticklabels(adf["configuracion"], fontsize=7.9)
+    ax0.set_xlim(0.0, float(adf["RMSE_log"].max()) * 1.44)
+    ax0.set_title("C0: ablación de features en CV 5-Fold (↓ menor es mejor)")
+    ax0.set_xlabel("RMSE_log OOF en train (↓ menor es mejor)")
+
+    # [1] Comparativa 8 modelos en TEST sobre C0 refinado
+    ax1 = axes[1]
+    mdf = c0_test_df.iloc[::-1]
+    y1 = np.arange(len(mdf))
+    cols1 = ["#16A34A" if i == len(mdf) - 1 else ("#2563EB" if m not in ("Random Forest", "Gradient Boosting", "XGBoost") else "#F59E0B") for i, m in enumerate(mdf["modelo"])]
+    ax1.barh(y1, mdf["MAE_RUB"], color=cols1, alpha=0.9, height=0.64)
+    for i, (_, r) in enumerate(mdf.iterrows()):
+        ax1.text(float(r["MAE_RUB"]) + 120, i, f"{r['MAE_RUB']:,.0f} RUB (R²={r['R2_log']:.3f})", va="center", fontsize=7.6)
+    ax1.set_yticks(y1)
+    ax1.set_yticklabels(mdf["modelo"], fontsize=8.3)
+    ax1.set_xlim(0.0, float(mdf["MAE_RUB"].max()) * 1.40)
+    ax1.set_title("C0 TEST: Lineales refinados vs Árboles/Boosting (↓ MAE)")
+    ax1.set_xlabel("MAE en RUB/mes sobre C0 test (azul=lineal, naranja=árbol)")
+
+    # [2] Densidad residual antes vs después en C0
+    ax2 = axes[2]
+    r_base = y_c0_train_log - c0_oof_base
+    r_best = y_c0_train_log - c0_oof_best
+    sns.kdeplot(r_base, ax=ax2, color="#DC2626", lw=2.0, label=f"05 Base (std={np.std(r_base):.4f})")
+    sns.kdeplot(r_best, ax=ax2, color="#16A34A", lw=2.2, label=f"07 Refinado (std={np.std(r_best):.4f})")
+    ax2.axvline(0.0, color="#0F172A", ls=":", lw=1.0)
+    ax2.set_xlim(-0.45, 0.45)
+    ax2.set_title("C0: contracción de la distribución residual (más angosta = mejor)")
+    ax2.set_xlabel("Residuo OOF en log_rent")
+    ax2.set_ylabel("Densidad")
+    ax2.legend(fontsize=8.2, frameon=True)
+
+    plt.tight_layout()
+    _maybe_save(fig, save_path)
+    plt.show()
+
+
+def plot_global_tuning_per_cluster(
+    reg_res: dict[str, Any],
+    save_path: Path | None = None,
+) -> None:
+    """Grilla 1x3: MAE_RUB por clúster (05 vs 07), RMSE_log con ganador y primas de negocio por distrito en C0."""
+    fig, axes = plt.subplots(1, 3, figsize=(20.2, 5.9))
+    wdf = reg_res["cluster_winners_df"]
+
+    # [0] MAE_RUB TEST 05 vs 07 por clúster
+    ax0 = axes[0]
+    x = np.arange(len(wdf))
+    w = 0.36
+    ax0.bar(x - w / 2, wdf["MAE_RUB_test_05"], width=w, color="#94A3B8", label="05: Seg. RidgeCV base")
+    ax0.bar(x + w / 2, wdf["MAE_RUB_test_07"], width=w, color="#16A34A", label="07: Mejor modelo afinado")
+    for i, r in wdf.iterrows():
+        ax0.text(i + w / 2, float(r["MAE_RUB_test_07"]) + 200, f"−{r['Mejora_MAE_pct']:.0f}%", ha="center", fontsize=8.0, color="#15803D", weight="bold")
+    ax0.set_xticks(x)
+    ax0.set_xticklabels([f"C{int(r['cluster_id'])}\n({r['mejor_modelo']})" for _, r in wdf.iterrows()], fontsize=7.6)
+    ax0.set_ylim(0, float(wdf["MAE_RUB_test_05"].max()) * 1.18)
+    ax0.set_title("TEST por clúster: MAE RUB/mes 05 vs 07 (↓ menor es mejor)")
+    ax0.set_ylabel("MAE en RUB/mes (↓ menor es mejor)")
+    ax0.legend(fontsize=8.2, frameon=True)
+
+    # [1] RMSE_log TEST 05 vs 07 por clúster
+    ax1 = axes[1]
+    ax1.bar(x - w / 2, wdf["RMSE_log_test_05"], width=w, color="#94A3B8", label="05 Base")
+    ax1.bar(x + w / 2, wdf["RMSE_log_test_07"], width=w, color="#2563EB", label="07 Afinado")
+    for i, r in wdf.iterrows():
+        ax1.text(i + w / 2, float(r["RMSE_log_test_07"]) + 0.0025, f"{r['RMSE_log_test_07']:.3f}", ha="center", fontsize=7.8)
+    ax1.set_xticks(x)
+    ax1.set_xticklabels([f"C{int(c)}" for c in wdf["cluster_id"]], fontsize=8.6)
+    ax1.set_ylim(0, float(wdf["RMSE_log_test_05"].max()) * 1.18)
+    ax1.set_title("TEST por clúster: RMSE_log 05 vs 07 (↓ menor es mejor)")
+    ax1.set_ylabel("RMSE_log (↓ menor es mejor)")
+    ax1.legend(fontsize=8.2, frameon=True)
+
+    # [2] Primas/descuentos de negocio por distrito en C0
+    ax2 = axes[2]
+    ddf = reg_res["c0_district_premiums_df"]
+    show = pd.concat([ddf.head(6), ddf.tail(6)], ignore_index=True).iloc[::-1]
+    pcols = ["#16A34A" if v < 0 else "#DC2626" for v in show["efecto_pct"]]
+    ax2.barh(np.arange(len(show)), show["efecto_pct"], color=pcols, alpha=0.88, height=0.65)
+    ax2.axvline(0.0, color="#0F172A", lw=1.0)
+    for i, (_, r) in enumerate(show.iterrows()):
+        off = 1.0 if r["efecto_pct"] >= 0 else -1.0
+        ha = "left" if r["efecto_pct"] >= 0 else "right"
+        ax2.text(float(r["efecto_pct"]) + off, i, f"{r['efecto_pct']:+.1f}%", va="center", ha=ha, fontsize=7.6)
+    ax2.set_yticks(np.arange(len(show)))
+    ax2.set_yticklabels(show["district"], fontsize=8.0)
+    ax2.set_xlim(float(show["efecto_pct"].min()) - 10, float(show["efecto_pct"].max()) + 12)
+    ax2.set_title("C0 negocio: prima/descuento por distrito (vs ref. C0)")
+    ax2.set_xlabel("Ajuste estimado en alquiler mensual (%)")
+
+    plt.tight_layout()
+    _maybe_save(fig, save_path)
+    plt.show()
+
+
+def plot_classification_refinement_and_business(
+    clf_res: dict[str, Any],
+    test_df: pd.DataFrame,
+    reg_preds_test: pd.DataFrame,
+    reg_pred_rub_07: np.ndarray,
+    save_path: Path | None = None,
+) -> None:
+    """Grilla 1x3: mejora F1/AUC por clúster, comparativa global is_premium y alertas de oportunidad."""
+    fig, axes = plt.subplots(1, 3, figsize=(20.0, 5.7))
+
+    # [0] C0/C1/C2 F1 antes vs después
+    ax0 = axes[0]
+    cdf = clf_res["cluster_clf_summary_df"]
+    x = np.arange(len(cdf))
+    w = 0.35
+    ax0.bar(x - w / 2, cdf["F1_test_06"], width=w, color="#94A3B8", label="06: XGBoost Global")
+    ax0.bar(x + w / 2, cdf["F1_test_07"], width=w, color="#16A34A", label="07: Especialista afinado")
+    for i, r in cdf.iterrows():
+        ax0.text(i - w / 2, float(r["F1_test_06"]) + 0.012, f"{r['F1_test_06']:.3f}", ha="center", fontsize=7.6)
+        ax0.text(i + w / 2, float(r["F1_test_07"]) + 0.012, f"{r['F1_test_07']:.3f}", ha="center", fontsize=7.6)
+    ax0.set_xticks(x)
+    ax0.set_xticklabels([f"C{int(r['cluster_id'])}\n(AUC {r['AUC_test_06']:.3f}→{r['AUC_test_07']:.3f})" for _, r in cdf.iterrows()], fontsize=7.7)
+    ax0.set_ylim(0.0, 1.08)
+    ax0.set_title("TEST Premium por clúster: F1 06 vs 07 (↑ mayor es mejor)")
+    ax0.set_ylabel("F1-Score (↑ mayor es mejor)")
+    ax0.legend(fontsize=8.0, loc="lower left", frameon=True)
+
+    # [1] Impacto global is_premium_p90 TEST
+    ax1 = axes[1]
+    gdf = clf_res["global_clf_test_df"].iloc[::-1]
+    yg = np.arange(len(gdf))
+    h = 0.34
+    ax1.barh(yg + h / 2, gdf["F1"], height=h, color="#16A34A", label="F1-Score (↑)")
+    ax1.barh(yg - h / 2, gdf["Recall"], height=h, color="#DC2626", alpha=0.85, label="Recall (↑)")
+    for i, (_, r) in enumerate(gdf.iterrows()):
+        ax1.text(float(r["F1"]) + 0.008, i + h / 2, f"{r['F1']:.4f}", va="center", fontsize=7.8)
+        ax1.text(float(r["Recall"]) + 0.008, i - h / 2, f"{r['Recall']:.4f}", va="center", fontsize=7.8)
+    ax1.set_yticks(yg)
+    ax1.set_yticklabels(gdf["estrategia"], fontsize=8.0)
+    ax1.set_xlim(0.65, 1.05)
+    ax1.set_title("TEST global Premium (n=4.000): 06 vs 07 (↑ mayor es mejor)")
+    ax1.set_xlabel("Métrica en test (↑ mayor es mejor)")
+    ax1.legend(fontsize=8.0, loc="lower right", frameon=True)
+
+    # [2] Negocio: reducción de falsas alertas de oportunidad / sobreprecio
+    ax2 = axes[2]
+    y_true = test_df[TARGET].to_numpy()
+    err05 = 100.0 * (y_true - reg_preds_test["pred_rub_segmentado_log"].to_numpy()) / reg_preds_test["pred_rub_segmentado_log"].to_numpy()
+    err07 = 100.0 * (y_true - reg_pred_rub_07) / reg_pred_rub_07
+    cats = ["Oportunidad\n(< −15%)", "Precio justo\n(−15% a +15%)", "Sobreprecio\n(> +15%)"]
+    vals05 = [100 * (err05 < -15).mean(), 100 * ((err05 >= -15) & (err05 <= 15)).mean(), 100 * (err05 > 15).mean()]
+    vals07 = [100 * (err07 < -15).mean(), 100 * ((err07 >= -15) & (err07 <= 15)).mean(), 100 * (err07 > 15).mean()]
+    xc = np.arange(3)
+    ax2.bar(xc - w / 2, vals05, width=w, color="#94A3B8", label="Según tasador 05")
+    ax2.bar(xc + w / 2, vals07, width=w, color="#2563EB", label="Según tasador 07")
+    for i, (v5, v7) in enumerate(zip(vals05, vals07)):
+        ax2.text(i - w / 2, v5 + 1.5, f"{v5:.1f}%", ha="center", fontsize=7.8)
+        ax2.text(i + w / 2, v7 + 1.5, f"{v7:.1f}%", ha="center", fontsize=7.8)
+    ax2.set_xticks(xc)
+    ax2.set_xticklabels(cats, fontsize=8.3)
+    ax2.set_ylim(0, 108)
+    ax2.set_title("Negocio: avisos en banda ±15% (↑ mayor precisión = mejor)")
+    ax2.set_ylabel("% de avisos en test")
+    ax2.legend(fontsize=8.0, loc="upper right", frameon=True)
+
+    plt.tight_layout()
+    _maybe_save(fig, save_path)
+    plt.show()
+
+
+

@@ -482,3 +482,109 @@ def log_classification_runs_to_mlflow(
         )
 
     return cfg, pd.DataFrame(records)
+
+
+def log_refinement_runs_to_mlflow(
+    reg_res: dict[str, Any],
+    clf_res: dict[str, Any],
+    tracking_uri: str | None = None,
+    experiment_name: str = "Alquiler",
+    figures_dir: Path = FIGURES_DIR,
+    processed_dir: Path = PROCESSED_DIR,
+    root_dir: Path = ROOT_DIR,
+) -> tuple[dict[str, Any], pd.DataFrame]:
+    """Registra de manera idempotente los especialistas por clúster y el impacto global de 07 en MLflow."""
+    from mlflow.tracking import MlflowClient
+
+    cfg = configure_mlflow_tracking(tracking_uri=tracking_uri, experiment_name=experiment_name, root_dir=root_dir)
+    client = MlflowClient()
+    exp_id = cfg["experiment_id"]
+    records: list[dict[str, Any]] = []
+
+    # 1. Regresión ganadora por clúster (C0..C4)
+    for _, row in reg_res["cluster_winners_df"].iterrows():
+        cid = int(row["cluster_id"])
+        r_key = f"07_REG_C{cid}_{re.sub(r'[^A-Za-z0-9_]+', '_', str(row['mejor_modelo'])).strip('_')}"
+        figs = [
+            figures_dir / "32_refin_c0_diagnostico_residuales.png",
+            figures_dir / "33_refin_c0_ablaciones_y_modelos.png",
+        ] if cid == 0 else []
+        records.append(
+            _log_single_run(
+                client,
+                exp_id,
+                run_key=r_key,
+                run_name=r_key,
+                params={
+                    "etapa": "07_Refinamiento_Por_Cluster",
+                    "cluster_id": cid,
+                    "features": str(row["mejor_features"]),
+                    "modelo": str(row["mejor_modelo"]),
+                    "hiperparam": str(row["hiperparam"]),
+                    "p_cols": int(row["p_cols"]),
+                },
+                metrics={
+                    "rmse_log_cv_07": row["RMSE_log_CV_07"],
+                    "mae_rub_test_05": row["MAE_RUB_test_05"],
+                    "mae_rub_test_07": row["MAE_RUB_test_07"],
+                    "mejora_mae_pct": row["Mejora_MAE_pct"],
+                    "rmse_log_test_07": row["RMSE_log_test_07"],
+                    "r2_rub_test_07": row["R2_RUB_test_07"],
+                },
+                tags={"etapa": "refinamiento_cluster", "tarea": "regresion_cluster", "pipeline": "alquiler", "modelo_final": "false"},
+                artifact_paths=figs,
+            )
+        )
+
+    # 2. Ensamble global de especialistas de regresión (07)
+    g_row = reg_res["global_comparison_test_df"].iloc[1]
+    manifest_file = processed_dir / "refinement_manifest.json"
+    records.append(
+        _log_single_run(
+            client,
+            exp_id,
+            run_key="07_REG_Global_Especialistas_C0_C4",
+            run_name="07_REG_Global_Especialistas_C0_C4",
+            params={"etapa": "07_Refinamiento_Por_Cluster", "modelo": str(g_row["pipeline"])},
+            metrics={
+                "r2_log_test": g_row["R2_log"],
+                "rmse_log_test": g_row["RMSE_log"],
+                "r2_rub_test": g_row["R2_RUB"],
+                "mae_rub_test": g_row["MAE_RUB"],
+                "rmse_rub_test": g_row["RMSE_RUB"],
+            },
+            tags={"etapa": "refinamiento_cluster", "tarea": "regresion_global", "pipeline": "alquiler", "modelo_final": "true"},
+            artifact_paths=[
+                figures_dir / "34_refin_tuning_por_cluster.png",
+                *([manifest_file] if manifest_file.is_file() else []),
+            ],
+        )
+    )
+
+    # 3. Clasificación global (07 Router vs 07 Regresor + p90)
+    for _, row in clf_res["global_clf_test_df"].iterrows():
+        est = str(row["estrategia"])
+        if est.startswith("06:"):
+            continue
+        r_key = f"07_CLF_{re.sub(r'[^A-Za-z0-9_]+', '_', est).strip('_')}"
+        records.append(
+            _log_single_run(
+                client,
+                exp_id,
+                run_key=r_key,
+                run_name=r_key,
+                params={"etapa": "07_Refinamiento_Por_Cluster", "estrategia": est},
+                metrics={
+                    "accuracy_test": row["Accuracy"],
+                    "precision_test": row["Precision"],
+                    "recall_test": row["Recall"],
+                    "specificity_test": row["Specificity"],
+                    "f1_test": row["F1"],
+                    "roc_auc_test": row["AUC"],
+                },
+                tags={"etapa": "refinamiento_cluster", "tarea": "clasificacion_global", "pipeline": "alquiler", "modelo_final": "false"},
+                artifact_paths=[figures_dir / "35_refin_clasificacion_por_cluster.png"],
+            )
+        )
+
+    return cfg, pd.DataFrame(records)
