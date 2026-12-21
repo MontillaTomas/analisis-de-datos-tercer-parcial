@@ -283,7 +283,7 @@ def fit_transform_features(
         index=scale_cols,
     )
 
-    # Discretización del target para clasificación futura usando terciles SOLO de train
+    # Discretización del target auxiliar en terciles (Bajo/Medio/Alto) usando SOLO train
     q_edges = np.quantile(tr[TARGET], [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0])
     bins = [-np.inf, float(q_edges[1]), float(q_edges[2]), np.inf]
     tr["rent_segment"] = pd.cut(tr[TARGET], bins=bins, labels=RENT_SEGMENT_LABELS).astype(str)

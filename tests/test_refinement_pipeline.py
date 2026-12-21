@@ -1,4 +1,4 @@
-"""Pruebas del pipeline de diagnóstico y fine-tuning por clúster (07)."""
+"""Pruebas del pipeline de diagnóstico y fine-tuning de regresión por clúster (06)."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import pandas as pd
 
 from src.refinement import (
     _build_fold_feature_matrices,
+    compute_business_fair_price_bands,
     diagnose_cluster_residuals,
     diagnose_clusters_baseline,
     load_refinement_inputs,
@@ -42,12 +43,11 @@ def test_fold_builder_anti_leakage_and_c0_ablation() -> None:
     assert "okrug_NAO" not in fnames  # columna 0-var eliminada
     assert np.isfinite(Xva).all()
 
-    diag_df = diagnose_clusters_baseline(
-        tr, te, inp["reg_preds_test"], inp["clf_preds_test"], cols, inp["p90_cutoff_train"], cv_splits=3
-    )
+    diag_df = diagnose_clusters_baseline(tr, te, inp["reg_preds_test"], cols, cv_splits=3)
     assert len(diag_df) == 5
     # C0 debe ser el clúster con mayor MAE_RUB_test en 05
     assert int(diag_df.loc[diag_df["MAE_RUB_test_05"].idxmax(), "cluster_id"]) == 0
+    assert "en_banda_15_pct_05" in diag_df.columns
 
     c0_res = diagnose_cluster_residuals(tr, 0, cols, cv_splits=3)
     assert len(c0_res["zero_var_cols"]) >= 3
@@ -62,6 +62,7 @@ def test_fold_builder_anti_leakage_and_c0_ablation() -> None:
 def test_refinement_exports_and_mlflow_idempotency(tmp_path) -> None:
     inp = load_refinement_inputs()
     te = inp["test"]
+    fake_pred_rub = inp["reg_preds_test"]["pred_rub_segmentado_log"].to_numpy() * 0.99
     fake_reg = {
         "cluster_winners_df": pd.DataFrame(
             [
@@ -74,56 +75,53 @@ def test_refinement_exports_and_mlflow_idempotency(tmp_path) -> None:
                     "mejor_modelo": "RidgeCV",
                     "hiperparam": "alpha=10",
                     "p_cols": 85,
-                    "RMSE_log_CV_07": 0.096,
+                    "RMSE_log_CV_06": 0.096,
                     "MAE_RUB_test_05": 10881.1,
-                    "MAE_RUB_test_07": 6900.0,
+                    "MAE_RUB_test_06": 6900.0,
                     "Delta_MAE_RUB": -3981.1,
                     "Mejora_MAE_pct": 36.6,
                     "RMSE_log_test_05": 0.145,
-                    "RMSE_log_test_07": 0.096,
+                    "RMSE_log_test_06": 0.096,
+                    "RMSE_RUB_test_05": 16000.0,
+                    "RMSE_RUB_test_06": 10500.0,
                     "R2_RUB_test_05": 0.863,
-                    "R2_RUB_test_07": 0.941,
+                    "R2_RUB_test_06": 0.941,
                 }
             ]
         ),
         "global_comparison_test_df": pd.DataFrame(
             [
                 {"pipeline": "05: Segmentado RidgeCV (45 base)", "RMSE_log": 0.119, "R2_log": 0.952, "MAE_RUB": 5243.5, "RMSE_RUB": 8109.8, "R2_RUB": 0.928, "Skew": 0.09, "Kurtosis": 3.04},
-                {"pipeline": "07: Especialistas Fine-Tuned por clúster", "RMSE_log": 0.089, "R2_log": 0.973, "MAE_RUB": 3800.0, "RMSE_RUB": 5650.0, "R2_RUB": 0.964, "Skew": 0.05, "Kurtosis": 3.01},
+                {"pipeline": "06: Especialistas Fine-Tuned por clúster", "RMSE_log": 0.089, "R2_log": 0.973, "MAE_RUB": 3800.0, "RMSE_RUB": 5650.0, "R2_RUB": 0.964, "Skew": 0.05, "Kurtosis": 3.01},
             ]
         ),
         "c0_models_test_df": pd.DataFrame([{"modelo": "RidgeCV", "RMSE_log": 0.096, "MAE_RUB": 6900.0}]),
         "cluster_drivers": {0: {"segmento": "Centro Histórico Premium", "distritos_mas_caros": ["Khamovniki"], "distritos_mas_baratos": ["Krasnoselsky"]}},
-        "global_test_pred_rub": inp["reg_preds_test"]["pred_rub_segmentado_log"].to_numpy() * 0.99,
-    }
-    fake_clf = {
-        "cluster_clf_summary_df": pd.DataFrame([{"cluster_id": 0, "F1_test_06": 0.894, "F1_test_07": 0.910, "AUC_test_06": 0.973, "AUC_test_07": 0.985}]),
-        "global_clf_test_df": pd.DataFrame(
-            [
-                {"estrategia": "06: XGBoost Global (umbral=0,30)", "Accuracy": 0.9695, "Precision": 0.809, "Recall": 0.916, "Specificity": 0.976, "F1": 0.859, "AUC": 0.992, "FP": 88, "FN": 34},
-                {"estrategia": "07: Router especialistas C0/C1/C2", "Accuracy": 0.975, "Precision": 0.85, "Recall": 0.92, "Specificity": 0.98, "F1": 0.884, "AUC": 0.995, "FP": 66, "FN": 32},
-                {"estrategia": "07: Regresor afinado + corte p90", "Accuracy": 0.978, "Precision": 0.89, "Recall": 0.90, "Specificity": 0.99, "F1": 0.895, "AUC": 0.996, "FP": 45, "FN": 41},
-            ]
-        ),
-        "router_test_proba": inp["clf_preds_test"]["proba_premium_best"].to_numpy(),
-        "router_test_pred": inp["clf_preds_test"]["pred_premium_best_opt"].to_numpy(),
+        "global_test_pred_rub": fake_pred_rub,
     }
 
+    bands_res = compute_business_fair_price_bands(te, inp["reg_preds_test"], fake_pred_rub, band_pct=15.0)
+    assert len(bands_res["summary_df"]) == 6  # Global + C0..C4
+
     proc_dir = tmp_path / "processed"
-    paths = save_refinement_artifacts(te, inp["reg_preds_test"], fake_reg, fake_clf, inp["p90_cutoff_train"], processed_dir=proc_dir)
+    paths = save_refinement_artifacts(te, inp["reg_preds_test"], fake_reg, bands_res, processed_dir=proc_dir)
     assert paths["predictions_test"].is_file() and paths["manifest"].is_file()
-    assert len(pd.read_csv(paths["predictions_test"])) == len(te)
-    assert "business_opportunities_test" in json.loads(paths["manifest"].read_text(encoding="utf-8"))
+    reloaded = pd.read_csv(paths["predictions_test"])
+    assert len(reloaded) == len(te)
+    assert "pred_rub_06" in reloaded.columns and "is_premium_p90_real" not in reloaded.columns
+    manifest = json.loads(paths["manifest"].read_text(encoding="utf-8"))
+    assert manifest["stage"] == "06_Refinamiento_Por_Cluster"
+    assert "business_opportunities_test" in manifest
 
     ml_uri = f"sqlite:///{(tmp_path / 'mlflow.db').as_posix()}"
     cfg, runs_df = log_refinement_runs_to_mlflow(
-        fake_reg, fake_clf, tracking_uri=ml_uri, experiment_name="AlquilerRefinTest", figures_dir=tmp_path / "figs", processed_dir=proc_dir
+        fake_reg, bands_res, tracking_uri=ml_uri, experiment_name="AlquilerRefinTest", figures_dir=tmp_path / "figs", processed_dir=proc_dir
     )
     assert cfg["experiment_name"] == "AlquilerRefinTest"
-    assert len(runs_df) == 4
+    assert len(runs_df) == 2
     assert set(runs_df["accion"]) == {"registrado"}
 
     _, runs_df2 = log_refinement_runs_to_mlflow(
-        fake_reg, fake_clf, tracking_uri=ml_uri, experiment_name="AlquilerRefinTest", figures_dir=tmp_path / "figs", processed_dir=proc_dir
+        fake_reg, bands_res, tracking_uri=ml_uri, experiment_name="AlquilerRefinTest", figures_dir=tmp_path / "figs", processed_dir=proc_dir
     )
     assert set(runs_df2["accion"]) == {"reutilizado"}

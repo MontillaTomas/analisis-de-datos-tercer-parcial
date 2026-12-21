@@ -1,6 +1,6 @@
 # Tercer Parcial — Introducción al Análisis de Datos
 
-Análisis integral del mercado inmobiliario de Moscú siguiendo el ciclo de vida **TDSP** (análisis exploratorio de datos, limpieza en 3 pasos, ingeniería de características, **clustering y segmentación**, **regresión lineal con selección y regularización**, **clasificación**, **métodos de remuestreo** y seguimiento con **MLflow**).
+Análisis integral del mercado inmobiliario de Moscú siguiendo el ciclo de vida **TDSP** (análisis exploratorio de datos, limpieza en 3 pasos, ingeniería de características, **clustering y segmentación**, **regresión lineal con selección y regularización**, **refinamiento por clúster**, **métodos de remuestreo** y seguimiento con **MLflow**).
 
 ## Datos institucionales
 
@@ -47,8 +47,7 @@ analisis-de-datos-tercer-parcial/
 │   ├── 03_Feature_Engineering.ipynb  # Extraction, Transformation y Selection anti-fuga
 │   ├── 04_Clustering.ipynb       # Segmentación con K-Means++, K-Medoids y DBSCAN (Haversine)
 │   ├── 05_Regresion_y_Regularizacion.ipynb  # OLS, Selección, Remuestreo, Ridge/Lasso, PCR/PLS y Segmentación
-│   ├── 06_Clasificacion.ipynb    # KNN, Logística, Árbol, Bagging/RF, AdaBoost, GB, XGBoost y desbalanceo
-│   └── 07_Refinamiento_Por_Cluster.ipynb  # Diagnóstico C0, ablaciones y fine-tuning por clúster C0..C4
+│   └── 06_Refinamiento_Por_Cluster.ipynb    # Diagnóstico C0, ablaciones, fine-tuning de regresión C0..C4 y bandas ±15%
 ├── reports/figures/              # Figuras generadas por los notebooks
 └── tests/                        # Pruebas automatizadas sobre src/
 ```
@@ -67,7 +66,7 @@ Para ejecutar las pruebas y re-ejecutar los notebooks desde terminal:
 
 ```bash
 .venv/bin/pytest -v
-.venv/bin/jupyter nbconvert --to notebook --execute --inplace alquiler/01_EDA.ipynb alquiler/02_Limpieza.ipynb alquiler/03_Feature_Engineering.ipynb alquiler/04_Clustering.ipynb alquiler/05_Regresion_y_Regularizacion.ipynb alquiler/06_Clasificacion.ipynb alquiler/07_Refinamiento_Por_Cluster.ipynb
+.venv/bin/jupyter nbconvert --to notebook --execute --inplace alquiler/01_EDA.ipynb alquiler/02_Limpieza.ipynb alquiler/03_Feature_Engineering.ipynb alquiler/04_Clustering.ipynb alquiler/05_Regresion_y_Regularizacion.ipynb alquiler/06_Refinamiento_Por_Cluster.ipynb
 ```
 
 Para habilitar tracking remoto en DagsHub (opcional; por defecto MLflow guarda en `./mlruns` local):

@@ -1,4 +1,4 @@
-"""Pipeline de diagnóstico de residuales, fine-tuning por clúster (C0..C4) y decisiones de negocio."""
+"""Pipeline de diagnóstico de residuales, fine-tuning de regresión por clúster (C0..C4) y bandas de negocio."""
 
 from __future__ import annotations
 
@@ -12,50 +12,29 @@ import pandas as pd
 from scipy.stats import kurtosis as _scipy_kurtosis, skew as _scipy_skew
 from sklearn.cluster import KMeans
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.ensemble import (
-    GradientBoostingClassifier,
-    GradientBoostingRegressor,
-    RandomForestClassifier,
-    RandomForestRegressor,
-)
+from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
 from sklearn.linear_model import (
-    ElasticNet,
     ElasticNetCV,
-    Lasso,
     LassoCV,
     LinearRegression,
-    LogisticRegression,
-    Ridge,
     RidgeCV,
 )
-from sklearn.metrics import (
-    accuracy_score,
-    confusion_matrix,
-    f1_score,
-    mean_absolute_error,
-    mean_squared_error,
-    precision_score,
-    r2_score,
-    recall_score,
-    roc_auc_score,
-)
-from sklearn.model_selection import KFold, StratifiedKFold, train_test_split
+from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+from sklearn.model_selection import KFold, train_test_split
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
-from xgboost import XGBClassifier, XGBRegressor
+from xgboost import XGBRegressor
 
 from src.config import LOG_TARGET, PROCESSED_DIR, SEED, TARGET
 
 
 def load_refinement_inputs(processed_dir: Path = PROCESSED_DIR) -> dict[str, Any]:
-    """Carga matrices segmentadas, predicciones base de 05/06 y contratos sin fuga."""
+    """Carga matrices segmentadas, predicciones base de 05 y contratos sin fuga."""
     train = pd.read_csv(processed_dir / "rentals_train_clustered.csv")
     test = pd.read_csv(processed_dir / "rentals_test_clustered.csv")
     reg_preds = pd.read_csv(processed_dir / "rentals_test_reg_predictions.csv")
-    clf_preds = pd.read_csv(processed_dir / "rentals_test_clf_predictions.csv")
     feat_manifest = json.loads((processed_dir / "features_manifest.json").read_text(encoding="utf-8"))
     reg_manifest = json.loads((processed_dir / "regression_manifest.json").read_text(encoding="utf-8"))
-    clf_manifest = json.loads((processed_dir / "classification_manifest.json").read_text(encoding="utf-8"))
 
     cols = list(feat_manifest["features_supervised"])
     forbidden = {TARGET, LOG_TARGET, "rent_segment", "rent_per_sqm", "id", *feat_manifest["excluded_target_or_proxies"]}
@@ -65,18 +44,13 @@ def load_refinement_inputs(processed_dir: Path = PROCESSED_DIR) -> dict[str, Any
         raise ValueError("Fuga detectada: IDs compartidos entre train y test.")
 
     reg_preds = test[["id"]].merge(reg_preds, on="id", how="left", validate="one_to_one")
-    clf_preds = test[["id"]].merge(clf_preds, on="id", how="left", validate="one_to_one")
-    p90_cutoff = float(train[TARGET].quantile(0.90))
 
     return {
         "train": train,
         "test": test,
         "reg_preds_test": reg_preds,
-        "clf_preds_test": clf_preds,
         "features_supervised": cols,
-        "p90_cutoff_train": p90_cutoff,
         "reg_manifest": reg_manifest,
-        "clf_manifest": clf_manifest,
     }
 
 
@@ -84,21 +58,17 @@ def diagnose_clusters_baseline(
     train_df: pd.DataFrame,
     test_df: pd.DataFrame,
     reg_preds_test: pd.DataFrame,
-    clf_preds_test: pd.DataFrame,
     cols: list[str],
-    p90_cutoff: float,
     cv_splits: int = 5,
     seed: int = SEED,
 ) -> pd.DataFrame:
-    """Evalúa los 5 clústeres de 04 bajo los modelos actuales de 05 y 06 para priorizar refinamiento."""
+    """Evalúa los 5 clústeres de 04 bajo el modelo base de 05 para priorizar dónde refinar."""
     rows: list[dict[str, Any]] = []
-    seg_map = {"Bajo": 0, "Medio": 1, "Alto": 2}
     kf = KFold(n_splits=cv_splits, shuffle=True, random_state=seed)
 
     for cid in sorted(int(c) for c in train_df["cluster_market_id"].unique()):
         g = train_df[train_df["cluster_market_id"] == cid].reset_index(drop=True)
         pr = reg_preds_test[reg_preds_test["cluster_market_id"] == cid]
-        pc = clf_preds_test[clf_preds_test["cluster_market_id"] == cid]
 
         active = [c for c in cols if g[c].std() > 0]
         Xg = g[active].astype(float).to_numpy()
@@ -110,10 +80,7 @@ def diagnose_clusters_baseline(
         resid = yg - oof
 
         err_rub = pr[TARGET].to_numpy() - pr["pred_rub_segmentado_log"].to_numpy()
-        yb_tr = (g[TARGET].to_numpy() >= p90_cutoff).astype(int)
-        yb_te = pc["is_premium_p90_real"].to_numpy()
-        yp_te = pc["pred_premium_best_opt"].to_numpy()
-        pr_te = pc["proba_premium_best"].to_numpy()
+        err_pct = 100.0 * err_rub / pr["pred_rub_segmentado_log"].to_numpy()
 
         rows.append(
             {
@@ -129,11 +96,7 @@ def diagnose_clusters_baseline(
                 "RMSE_RUB_test_05": round(float(np.sqrt(np.mean(err_rub**2))), 1),
                 "resid_skew_05": round(float(_scipy_skew(resid)), 3),
                 "resid_kurt_05": round(float(_scipy_kurtosis(resid, fisher=False)), 2),
-                "prem_pct_train": round(100.0 * float(yb_tr.mean()), 2),
-                "prem_n_test": int(yb_te.sum()),
-                "F1_prem_test_06": round(float(f1_score(yb_te, yp_te, zero_division=0)), 4),
-                "AUC_prem_test_06": round(float(roc_auc_score(yb_te, pr_te)), 4) if len(np.unique(yb_te)) == 2 else np.nan,
-                "Acc_seg_test_06": round(float((pc["segment_id_real"] == pc["pred_segment_direct"].map(seg_map)).mean()), 4),
+                "en_banda_15_pct_05": round(100.0 * float(np.mean(np.abs(err_pct) <= 15.0)), 1),
             }
         )
     return pd.DataFrame(rows)
@@ -528,15 +491,17 @@ def finetune_best_model_per_cluster(
                 "mejor_modelo": best_fam,
                 "hiperparam": hp_win,
                 "p_cols": len(fnames_full),
-                "RMSE_log_CV_07": round(best_cv_rmse, 5),
+                "RMSE_log_CV_06": round(best_cv_rmse, 5),
                 "MAE_RUB_test_05": met_base_te["MAE_RUB"],
-                "MAE_RUB_test_07": met_win_te["MAE_RUB"],
+                "MAE_RUB_test_06": met_win_te["MAE_RUB"],
                 "Delta_MAE_RUB": round(met_win_te["MAE_RUB"] - met_base_te["MAE_RUB"], 1),
                 "Mejora_MAE_pct": round(100.0 * (1.0 - met_win_te["MAE_RUB"] / met_base_te["MAE_RUB"]), 1),
                 "RMSE_log_test_05": met_base_te["RMSE_log"],
-                "RMSE_log_test_07": met_win_te["RMSE_log"],
+                "RMSE_log_test_06": met_win_te["RMSE_log"],
+                "RMSE_RUB_test_05": met_base_te["RMSE_RUB"],
+                "RMSE_RUB_test_06": met_win_te["RMSE_RUB"],
                 "R2_RUB_test_05": met_base_te["R2_RUB"],
-                "R2_RUB_test_07": met_win_te["R2_RUB"],
+                "R2_RUB_test_06": met_win_te["R2_RUB"],
             }
         )
 
@@ -557,156 +522,47 @@ def finetune_best_model_per_cluster(
         "global_comparison_test_df": pd.DataFrame(
             [
                 {"pipeline": "05: Segmentado RidgeCV (45 base)", **global_base_met},
-                {"pipeline": "07: Especialistas Fine-Tuned por clúster", **global_win_met},
+                {"pipeline": "06: Especialistas Fine-Tuned por clúster", **global_win_met},
             ]
         ),
     }
 
 
-def finetune_classification_per_cluster(
-    train_df: pd.DataFrame,
+def compute_business_fair_price_bands(
     test_df: pd.DataFrame,
-    cols: list[str],
-    clf_preds_test: pd.DataFrame,
-    reg_global_test_rub: np.ndarray,
-    p90_cutoff: float,
-    cv_splits: int = 5,
-    seed: int = SEED,
+    reg_preds_test: pd.DataFrame,
+    reg_pred_rub_06: np.ndarray,
+    band_pct: float = 15.0,
 ) -> dict[str, Any]:
-    """Ajusta clasificadores especialistas por clúster con masa Premium (C0, C1, C2) vs 06 global."""
-    target_clusters = [0, 1, 2]  # C3 tiene ~0.2% y C4 tiene 0.0%
-    y_bin_test_all = (test_df[TARGET].to_numpy() >= p90_cutoff).astype(int)
-    global_06_proba = clf_preds_test["proba_premium_best"].to_numpy()
-    global_06_pred = clf_preds_test["pred_premium_best_opt"].to_numpy()
+    """Resume oportunidades (< -band_pct%), precio justo y sobreprecio (> +band_pct%) 05 vs 06."""
+    y_true = test_df[TARGET].to_numpy(dtype=float)
+    pred05 = reg_preds_test["pred_rub_segmentado_log"].to_numpy(dtype=float)
+    err05 = 100.0 * (y_true - pred05) / pred05
+    err06 = 100.0 * (y_true - reg_pred_rub_06) / reg_pred_rub_06
 
-    router_proba = global_06_proba.copy()
-    router_pred = global_06_pred.copy()
-    summary_rows: list[dict[str, Any]] = []
-    c0_models_rows: list[dict[str, Any]] = []
-    roc_c0: dict[str, tuple[np.ndarray, np.ndarray, float]] = {}
-
-    from sklearn.metrics import roc_curve
-
-    for cid in target_clusters:
-        g_tr = train_df[train_df["cluster_market_id"] == cid].reset_index(drop=True)
-        te_mask = (test_df["cluster_market_id"].to_numpy() == cid)
-        g_te = test_df.loc[te_mask].reset_index(drop=True)
-        lbl = str(g_tr["cluster_market_label"].iloc[0])
-        y_tr = (g_tr[TARGET].to_numpy() >= p90_cutoff).astype(int)
-        y_te = (g_te[TARGET].to_numpy() >= p90_cutoff).astype(int)
-        spw = float((y_tr == 0).sum() / max((y_tr == 1).sum(), 1))
-
-        skf = StratifiedKFold(n_splits=cv_splits, shuffle=True, random_state=seed)
-        feat_kw = {"drop_zero_var": True, "use_poly": True, "use_year_ohe": True, "use_district_ohe": True, "min_freq_dist": 10}
-
-        def build_clf_set() -> dict[str, Any]:
-            return {
-                "Logística (refinada)": make_pipeline(StandardScaler(), LogisticRegression(max_iter=2000, alpha=1.0, class_weight="balanced" if spw > 3 else None, random_state=seed)),
-                "Random Forest (refinado)": RandomForestClassifier(n_estimators=220, max_depth=14, min_samples_leaf=3, class_weight="balanced" if spw > 3 else None, random_state=seed, n_jobs=-1),
-                "Gradient Boosting (refinado)": GradientBoostingClassifier(n_estimators=220, learning_rate=0.05, max_depth=4, random_state=seed),
-                "XGBoost (refinado)": XGBClassifier(
-                    n_estimators=360,
-                    learning_rate=0.035,
-                    max_depth=4,
-                    subsample=0.85,
-                    colsample_bytree=0.8,
-                    reg_lambda=2.0,
-                    scale_pos_weight=spw if spw > 3 else 1.0,
-                    eval_metric="logloss",
-                    tree_method="hist",
-                    random_state=seed,
-                    n_jobs=-1,
-                ),
-            }
-
-        best_name, best_auc, best_f1_t, best_t = "", -1.0, -1.0, 0.50
-        best_oof_p = np.zeros(len(g_tr))
-        for mname in build_clf_set().keys():
-            oof_p = np.zeros(len(g_tr))
-            for ti, vi in skf.split(g_tr, y_tr):
-                Xtr_f, Xva_f, _ = _build_fold_feature_matrices(g_tr.iloc[ti], g_tr.iloc[vi], cols, seed=seed, **feat_kw)
-                clf = build_clf_set()[mname].fit(Xtr_f, y_tr[ti])
-                oof_p[vi] = clf.predict_proba(Xva_f)[:, 1]
-            auc_cv = float(roc_auc_score(y_tr, oof_p))
-            # Calibrar umbral en OOF de train
-            ts = np.round(np.arange(0.15, 0.86, 0.02), 2)
-            f1s = [f1_score(y_tr, (oof_p >= t).astype(int), zero_division=0) for t in ts]
-            idx_t = int(np.argmax(f1s))
-            t_opt, f1_opt = float(ts[idx_t]), float(f1s[idx_t])
-
-            if cid == 0:
-                c0_models_rows.append({"modelo": mname, "AUC_CV": round(auc_cv, 5), "F1_CV_opt": round(f1_opt, 4), "umbral_OOF": t_opt})
-            if (auc_cv > best_auc) or (abs(auc_cv - best_auc) < 1e-4 and f1_opt > best_f1_t):
-                best_auc, best_f1_t, best_name, best_t, best_oof_p = auc_cv, f1_opt, mname, t_opt, oof_p
-
-        # Ajustar ganador en todo g_tr y evaluar UNA vez en g_te
-        Xtr_full, Xte_full, _ = _build_fold_feature_matrices(g_tr, g_te, cols, seed=seed, **feat_kw)
-        win_clf = build_clf_set()[best_name].fit(Xtr_full, y_tr)
-        p_te = win_clf.predict_proba(Xte_full)[:, 1]
-        pred_te = (p_te >= best_t).astype(int)
-
-        router_proba[te_mask] = p_te
-        router_pred[te_mask] = pred_te
-
-        base_pr_c = global_06_proba[te_mask]
-        base_pd_c = global_06_pred[te_mask]
-        if cid == 0:
-            fpr_b, tpr_b, _ = roc_curve(y_te, base_pr_c)
-            fpr_w, tpr_w, _ = roc_curve(y_te, p_te)
-            roc_c0["06 Global XGBoost"] = (fpr_b, tpr_b, float(roc_auc_score(y_te, base_pr_c)))
-            roc_c0[f"07 C0 {best_name}"] = (fpr_w, tpr_w, float(roc_auc_score(y_te, p_te)))
-
-        summary_rows.append(
-            {
-                "cluster_id": cid,
-                "segmento": lbl,
-                "pos_pct_train": round(100.0 * float(y_tr.mean()), 1),
-                "pos_n_test": int(y_te.sum()),
-                "mejor_clasif_07": best_name,
-                "umbral_OOF": best_t,
-                "AUC_test_06": round(float(roc_auc_score(y_te, base_pr_c)), 5),
-                "AUC_test_07": round(float(roc_auc_score(y_te, p_te)), 5),
-                "F1_test_06": round(float(f1_score(y_te, base_pd_c, zero_division=0)), 4),
-                "F1_test_07": round(float(f1_score(y_te, pred_te, zero_division=0)), 4),
-                "Recall_test_06": round(float(recall_score(y_te, base_pd_c, zero_division=0)), 4),
-                "Recall_test_07": round(float(recall_score(y_te, pred_te, zero_division=0)), 4),
-                "Prec_test_06": round(float(precision_score(y_te, base_pd_c, zero_division=0)), 4),
-                "Prec_test_07": round(float(precision_score(y_te, pred_te, zero_division=0)), 4),
-            }
-        )
-
-    # C3/C4: comparar impacto global en test incluyendo Regresor 07 + corte p90
-    reg07_pred = (reg_global_test_rub >= p90_cutoff).astype(int)
-
-    def _glob_row(label: str, pred_v: np.ndarray, score_v: np.ndarray) -> dict[str, Any]:
-        tn, fp, fn, tp = confusion_matrix(y_bin_test_all, pred_v, labels=[0, 1]).ravel()
+    def _summarize(e05: np.ndarray, e06: np.ndarray, scope: str) -> dict[str, Any]:
         return {
-            "estrategia": label,
-            "Accuracy": round(float(accuracy_score(y_bin_test_all, pred_v)), 5),
-            "Precision": round(float(precision_score(y_bin_test_all, pred_v, zero_division=0)), 5),
-            "Recall": round(float(recall_score(y_bin_test_all, pred_v, zero_division=0)), 5),
-            "Specificity": round(float(tn / max(tn + fp, 1)), 5),
-            "F1": round(float(f1_score(y_bin_test_all, pred_v, zero_division=0)), 5),
-            "AUC": round(float(roc_auc_score(y_bin_test_all, score_v)), 5),
-            "FP": int(fp),
-            "FN": int(fn),
+            "alcance": scope,
+            "oportunidad_05_pct": round(100.0 * float(np.mean(e05 < -band_pct)), 2),
+            "oportunidad_06_pct": round(100.0 * float(np.mean(e06 < -band_pct)), 2),
+            "precio_justo_05_pct": round(100.0 * float(np.mean(np.abs(e05) <= band_pct)), 2),
+            "precio_justo_06_pct": round(100.0 * float(np.mean(np.abs(e06) <= band_pct)), 2),
+            "sobreprecio_05_pct": round(100.0 * float(np.mean(e05 > band_pct)), 2),
+            "sobreprecio_06_pct": round(100.0 * float(np.mean(e06 > band_pct)), 2),
         }
 
-    global_clf_df = pd.DataFrame(
-        [
-            _glob_row("06: XGBoost Global (umbral=0,30)", global_06_pred, global_06_proba),
-            _glob_row("07: Router especialistas C0/C1/C2", router_pred, router_proba),
-            _glob_row("07: Regresor afinado + corte p90", reg07_pred, reg_global_test_rub),
-        ]
-    ).sort_values(["F1", "AUC"], ascending=False).reset_index(drop=True)
+    rows = [_summarize(err05, err06, "Global (n=4.000)")]
+    for cid in sorted(int(c) for c in test_df["cluster_market_id"].unique()):
+        m = test_df["cluster_market_id"].to_numpy() == cid
+        lbl = str(test_df.loc[m, "cluster_market_label"].iloc[0])
+        rows.append(_summarize(err05[m], err06[m], f"C{cid}: {lbl}"))
 
     return {
-        "cluster_clf_summary_df": pd.DataFrame(summary_rows),
-        "c0_clf_cv_df": pd.DataFrame(c0_models_rows).sort_values("AUC_CV", ascending=False).reset_index(drop=True),
-        "global_clf_test_df": global_clf_df,
-        "router_test_proba": router_proba,
-        "router_test_pred": router_pred,
-        "roc_c0": roc_c0,
+        "band_pct": band_pct,
+        "err_pct_05": err05,
+        "err_pct_06": err06,
+        "summary_df": pd.DataFrame(rows),
+        "global_row": rows[0],
     }
 
 
@@ -714,36 +570,35 @@ def save_refinement_artifacts(
     test_df: pd.DataFrame,
     reg_preds_test: pd.DataFrame,
     reg_res: dict[str, Any],
-    clf_res: dict[str, Any],
-    p90_cutoff: float,
+    bands_res: dict[str, Any],
     processed_dir: Path = PROCESSED_DIR,
 ) -> dict[str, Path]:
-    """Exporta predicciones refinadas en test y manifiesto JSON de 07."""
+    """Exporta predicciones refinadas en test y manifiesto JSON de 06."""
     processed_dir.mkdir(parents=True, exist_ok=True)
     out = test_df[["id", TARGET, LOG_TARGET, "cluster_market_id", "cluster_market_label", "district"]].copy()
     out["pred_rub_05"] = reg_preds_test["pred_rub_segmentado_log"].to_numpy()
-    out["pred_rub_07"] = np.round(reg_res["global_test_pred_rub"], 1)
-    out["err_pct_05"] = np.round(100.0 * (out[TARGET] - out["pred_rub_05"]) / out["pred_rub_05"], 2)
-    out["err_pct_07"] = np.round(100.0 * (out[TARGET] - out["pred_rub_07"]) / out["pred_rub_07"], 2)
-    out["is_premium_p90_real"] = (out[TARGET] >= p90_cutoff).astype(int)
-    out["proba_premium_07_router"] = np.round(clf_res["router_test_proba"], 5)
-    out["pred_premium_07_router"] = clf_res["router_test_pred"]
+    out["pred_rub_06"] = np.round(reg_res["global_test_pred_rub"], 1)
+    out["err_pct_05"] = np.round(bands_res["err_pct_05"], 2)
+    out["err_pct_06"] = np.round(bands_res["err_pct_06"], 2)
 
     preds_path = processed_dir / "rentals_test_refined_predictions.csv"
     out.to_csv(preds_path, index=False)
 
+    g_band = bands_res["global_row"]
     manifest = {
+        "stage": "06_Refinamiento_Por_Cluster",
         "cluster_regression_winners": reg_res["cluster_winners_df"].to_dict(orient="records"),
         "global_regression_test": reg_res["global_comparison_test_df"].to_dict(orient="records"),
-        "cluster_classification_winners": clf_res["cluster_clf_summary_df"].to_dict(orient="records"),
-        "global_classification_test": clf_res["global_clf_test_df"].to_dict(orient="records"),
         "c0_models_test": reg_res["c0_models_test_df"].to_dict(orient="records"),
         "cluster_drivers": reg_res["cluster_drivers"],
         "business_opportunities_test": {
-            "pct_below_15_05": round(100.0 * float((out["err_pct_05"] < -15).mean()), 2),
-            "pct_below_15_07": round(100.0 * float((out["err_pct_07"] < -15).mean()), 2),
-            "pct_above_15_05": round(100.0 * float((out["err_pct_05"] > 15).mean()), 2),
-            "pct_above_15_07": round(100.0 * float((out["err_pct_07"] > 15).mean()), 2),
+            "band_pct": bands_res["band_pct"],
+            "pct_below_band_05": g_band["oportunidad_05_pct"],
+            "pct_below_band_06": g_band["oportunidad_06_pct"],
+            "pct_in_band_05": g_band["precio_justo_05_pct"],
+            "pct_in_band_06": g_band["precio_justo_06_pct"],
+            "pct_above_band_05": g_band["sobreprecio_05_pct"],
+            "pct_above_band_06": g_band["sobreprecio_06_pct"],
         },
     }
     manifest_path = processed_dir / "refinement_manifest.json"

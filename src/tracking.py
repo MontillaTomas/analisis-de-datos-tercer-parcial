@@ -370,131 +370,16 @@ def log_pipeline_runs_to_mlflow(
     return cfg, pd.DataFrame(records)
 
 
-def log_classification_runs_to_mlflow(
-    tuning_res: dict[str, Any],
-    xgb_es_res: dict[str, Any],
-    binary_cv_res: dict[str, Any],
-    binary_test_res: dict[str, Any],
-    mc_res: dict[str, Any],
-    p90_cutoff: float,
-    tertile_cutoffs: list[float],
-    tracking_uri: str | None = None,
-    experiment_name: str = "Alquiler",
-    figures_dir: Path = FIGURES_DIR,
-    processed_dir: Path = PROCESSED_DIR,
-    root_dir: Path = ROOT_DIR,
-) -> tuple[dict[str, Any], pd.DataFrame]:
-    """Registra de manera idempotente los clasificadores binarios y multiclase en MLflow."""
-    from mlflow.tracking import MlflowClient
-
-    cfg = configure_mlflow_tracking(tracking_uri=tracking_uri, experiment_name=experiment_name, root_dir=root_dir)
-    client = MlflowClient()
-    exp_id = cfg["experiment_id"]
-    records: list[dict[str, Any]] = []
-
-    bin_bench = binary_test_res["benchmark_test_df"]
-    best_bin_name = str(bin_bench.iloc[0]["modelo"])
-    for _, row in bin_bench.iterrows():
-        m_name = str(row["modelo"])
-        r_key = f"06_BIN_{re.sub(r'[^A-Za-z0-9_]+', '_', m_name).strip('_')}"
-        is_best = m_name == best_bin_name
-        metrics = {
-            "accuracy_test": row["Accuracy"],
-            "precision_test": row["Precision"],
-            "recall_test": row["Recall"],
-            "specificity_test": row["Specificity"],
-            "f1_test": row["F1"],
-            "roc_auc_test": row["AUC"],
-        }
-        figs: list[Path] = []
-        if "KNN" in m_name or "Árbol Decisión" in m_name:
-            figs = [figures_dir / "28_clasif_tuning_y_reglas.png"]
-        elif m_name == "XGBoost (estándar)":
-            figs = [figures_dir / "29_clasif_xgboost_lr_y_umbral.png"]
-        elif is_best:
-            manifest_file = processed_dir / "classification_manifest.json"
-            figs = [
-                figures_dir / "29_clasif_xgboost_lr_y_umbral.png",
-                figures_dir / "30_clasif_binario_test_comparativa.png",
-                *([manifest_file] if manifest_file.is_file() else []),
-            ]
-        records.append(
-            _log_single_run(
-                client,
-                exp_id,
-                run_key=r_key,
-                run_name=r_key,
-                params={
-                    "etapa": "06_Clasificacion",
-                    "tarea": "is_premium_p90",
-                    "modelo": m_name,
-                    "familia": str(row["familia"]),
-                    "umbral": row["umbral"],
-                    "p90_cutoff_rub": round(float(p90_cutoff), 2),
-                },
-                metrics=metrics,
-                tags={
-                    "etapa": "clasificacion",
-                    "tarea": "binaria_desbalanceada",
-                    "familia": str(row["familia"]),
-                    "pipeline": "alquiler",
-                    "modelo_final": "true" if is_best else "false",
-                },
-                artifact_paths=figs,
-            )
-        )
-
-    mc_bench = mc_res["benchmark_test_df"]
-    best_mc_name = str(mc_bench.iloc[0]["modelo"])
-    for _, row in mc_bench.iterrows():
-        m_name = str(row["modelo"])
-        r_key = f"06_MC_{re.sub(r'[^A-Za-z0-9_]+', '_', m_name).strip('_')}"
-        is_best_mc = m_name == best_mc_name
-        metrics = {
-            "accuracy_test": row["Accuracy"],
-            "precision_macro_test": row["Precision_macro"],
-            "recall_macro_test": row["Recall_macro"],
-            "f1_macro_test": row["F1_macro"],
-        }
-        figs = [figures_dir / "31_clasif_multiclase_y_oportunidad.png"] if is_best_mc else []
-        records.append(
-            _log_single_run(
-                client,
-                exp_id,
-                run_key=r_key,
-                run_name=r_key,
-                params={
-                    "etapa": "06_Clasificacion",
-                    "tarea": "rent_segment_3clases",
-                    "modelo": m_name,
-                    "familia": str(row["familia"]),
-                    "terciles_rub": f"{tertile_cutoffs[0]:.1f},{tertile_cutoffs[1]:.1f}",
-                },
-                metrics=metrics,
-                tags={
-                    "etapa": "clasificacion",
-                    "tarea": "multiclase",
-                    "familia": str(row["familia"]),
-                    "pipeline": "alquiler",
-                    "modelo_final": "true" if is_best_mc else "false",
-                },
-                artifact_paths=figs,
-            )
-        )
-
-    return cfg, pd.DataFrame(records)
-
-
 def log_refinement_runs_to_mlflow(
     reg_res: dict[str, Any],
-    clf_res: dict[str, Any],
+    bands_res: dict[str, Any],
     tracking_uri: str | None = None,
     experiment_name: str = "Alquiler",
     figures_dir: Path = FIGURES_DIR,
     processed_dir: Path = PROCESSED_DIR,
     root_dir: Path = ROOT_DIR,
 ) -> tuple[dict[str, Any], pd.DataFrame]:
-    """Registra de manera idempotente los especialistas por clúster y el impacto global de 07 en MLflow."""
+    """Registra de manera idempotente los especialistas de regresión por clúster y el impacto global de 06 en MLflow."""
     from mlflow.tracking import MlflowClient
 
     cfg = configure_mlflow_tracking(tracking_uri=tracking_uri, experiment_name=experiment_name, root_dir=root_dir)
@@ -505,10 +390,10 @@ def log_refinement_runs_to_mlflow(
     # 1. Regresión ganadora por clúster (C0..C4)
     for _, row in reg_res["cluster_winners_df"].iterrows():
         cid = int(row["cluster_id"])
-        r_key = f"07_REG_C{cid}_{re.sub(r'[^A-Za-z0-9_]+', '_', str(row['mejor_modelo'])).strip('_')}"
+        r_key = f"06_REG_C{cid}_{re.sub(r'[^A-Za-z0-9_]+', '_', str(row['mejor_modelo'])).strip('_')}"
         figs = [
-            figures_dir / "32_refin_c0_diagnostico_residuales.png",
-            figures_dir / "33_refin_c0_ablaciones_y_modelos.png",
+            figures_dir / "28_refin_c0_diagnostico_residuales.png",
+            figures_dir / "29_refin_c0_ablaciones_y_modelos.png",
         ] if cid == 0 else []
         records.append(
             _log_single_run(
@@ -517,7 +402,7 @@ def log_refinement_runs_to_mlflow(
                 run_key=r_key,
                 run_name=r_key,
                 params={
-                    "etapa": "07_Refinamiento_Por_Cluster",
+                    "etapa": "06_Refinamiento_Por_Cluster",
                     "cluster_id": cid,
                     "features": str(row["mejor_features"]),
                     "modelo": str(row["mejor_modelo"]),
@@ -525,67 +410,46 @@ def log_refinement_runs_to_mlflow(
                     "p_cols": int(row["p_cols"]),
                 },
                 metrics={
-                    "rmse_log_cv_07": row["RMSE_log_CV_07"],
+                    "rmse_log_cv_06": row["RMSE_log_CV_06"],
                     "mae_rub_test_05": row["MAE_RUB_test_05"],
-                    "mae_rub_test_07": row["MAE_RUB_test_07"],
+                    "mae_rub_test_06": row["MAE_RUB_test_06"],
                     "mejora_mae_pct": row["Mejora_MAE_pct"],
-                    "rmse_log_test_07": row["RMSE_log_test_07"],
-                    "r2_rub_test_07": row["R2_RUB_test_07"],
+                    "rmse_log_test_06": row["RMSE_log_test_06"],
+                    "r2_rub_test_06": row["R2_RUB_test_06"],
                 },
                 tags={"etapa": "refinamiento_cluster", "tarea": "regresion_cluster", "pipeline": "alquiler", "modelo_final": "false"},
                 artifact_paths=figs,
             )
         )
 
-    # 2. Ensamble global de especialistas de regresión (07)
+    # 2. Ensamble global de especialistas de regresión (06)
     g_row = reg_res["global_comparison_test_df"].iloc[1]
+    g_band = bands_res["global_row"]
     manifest_file = processed_dir / "refinement_manifest.json"
     records.append(
         _log_single_run(
             client,
             exp_id,
-            run_key="07_REG_Global_Especialistas_C0_C4",
-            run_name="07_REG_Global_Especialistas_C0_C4",
-            params={"etapa": "07_Refinamiento_Por_Cluster", "modelo": str(g_row["pipeline"])},
+            run_key="06_REG_Global_Especialistas_C0_C4",
+            run_name="06_REG_Global_Especialistas_C0_C4",
+            params={"etapa": "06_Refinamiento_Por_Cluster", "modelo": str(g_row["pipeline"])},
             metrics={
                 "r2_log_test": g_row["R2_log"],
                 "rmse_log_test": g_row["RMSE_log"],
                 "r2_rub_test": g_row["R2_RUB"],
                 "mae_rub_test": g_row["MAE_RUB"],
                 "rmse_rub_test": g_row["RMSE_RUB"],
+                "precio_justo_banda_15_pct": g_band["precio_justo_06_pct"],
+                "oportunidad_pct": g_band["oportunidad_06_pct"],
+                "sobreprecio_pct": g_band["sobreprecio_06_pct"],
             },
             tags={"etapa": "refinamiento_cluster", "tarea": "regresion_global", "pipeline": "alquiler", "modelo_final": "true"},
             artifact_paths=[
-                figures_dir / "34_refin_tuning_por_cluster.png",
+                figures_dir / "30_refin_tuning_por_cluster.png",
+                figures_dir / "31_refin_bandas_precio_justo.png",
                 *([manifest_file] if manifest_file.is_file() else []),
             ],
         )
     )
-
-    # 3. Clasificación global (07 Router vs 07 Regresor + p90)
-    for _, row in clf_res["global_clf_test_df"].iterrows():
-        est = str(row["estrategia"])
-        if est.startswith("06:"):
-            continue
-        r_key = f"07_CLF_{re.sub(r'[^A-Za-z0-9_]+', '_', est).strip('_')}"
-        records.append(
-            _log_single_run(
-                client,
-                exp_id,
-                run_key=r_key,
-                run_name=r_key,
-                params={"etapa": "07_Refinamiento_Por_Cluster", "estrategia": est},
-                metrics={
-                    "accuracy_test": row["Accuracy"],
-                    "precision_test": row["Precision"],
-                    "recall_test": row["Recall"],
-                    "specificity_test": row["Specificity"],
-                    "f1_test": row["F1"],
-                    "roc_auc_test": row["AUC"],
-                },
-                tags={"etapa": "refinamiento_cluster", "tarea": "clasificacion_global", "pipeline": "alquiler", "modelo_final": "false"},
-                artifact_paths=[figures_dir / "35_refin_clasificacion_por_cluster.png"],
-            )
-        )
 
     return cfg, pd.DataFrame(records)
