@@ -295,6 +295,26 @@ Los tres estudios utilizan un corte temporal común para clustering (Train anter
 
 Antes del futuro modelado, se deberá armonizar la codificación de Train y Test y reajustar todas las transformaciones únicamente dentro del conjunto de ajuste correspondiente.
 
+## Registro de clustering en DagsHub
+
+El [índice de los 185 runs verificados](registro_verificado.csv) reúne los enlaces a DagsHub, las etiquetas de selección, los recuentos de parámetros y métricas y las huellas SHA-256.
+
+La última celda de cada notebook publica en MLflow y comprueba lo publicado. Para trabajar sin red, ejecutar hasta la celda anterior. Guardar primero las salidas gráficas del notebook, ya que el registro lee esas imágenes del archivo. Para reproducir todo el inventario, ejecutar los cinco notebooks, incluidos los de `Periferia/` y `Urbano/`.
+
+| Experimento de MLflow | Configuraciones | Selección definitiva |
+|---|---:|---|
+| [secondary_market/segmentacion_espacial](https://dagshub.com/MontillaTomas/analisis-de-datos-tercer-parcial.mlflow/#/experiments/1) | 128 | 18 grupos periféricos y 10 urbanos |
+| [secondary_market/radial_kmeans](https://dagshub.com/MontillaTomas/analisis-de-datos-tercer-parcial.mlflow/#/experiments/2) | 9 | K = 5 |
+| [secondary_market/radial_hdbscan](https://dagshub.com/MontillaTomas/analisis-de-datos-tercer-parcial.mlflow/#/experiments/3) | 48 | H13, cuatro anillos |
+
+- El notebook territorial aporta 67 ajustes globales y la integración definitiva. El periférico agrega los escenarios de 16 y 18 grupos y 9 subdivisiones por cada padre (C1 y C4). El urbano aporta 12 DBSCAN, 6 HDBSCAN, 19 K-Means y 3 K-Medoids.
+- El estudio radial HDBSCAN incluye 24 configuraciones HDBSCAN y 24 controles DBSCAN. El control de 0,15 km con 10 vecinos conserva su evaluación adicional en el mismo run. Las réplicas de estabilidad se asocian al ajuste de origen.
+- Usar el filtro de etiquetas `definitiva = true` para las tres selecciones. La etiqueta `estado` distingue `definitiva`, `componente` y `alternativa`. La combinación del experimento y `config_id` identifica cada run. Evitar ejecutar dos publicaciones del mismo notebook a la vez.
+- Los prefijos `train.`, `validation.`, `test.` y `total.` separan las evaluaciones. La cobertura y el ruido porcentual se expresan de 0 a 100. Los índices no definidos se omiten. En los ensayos mixtos se distinguen el espacio propio y el común. En los controles radiales, `ari_h13` mide acuerdo con H13 y se distingue del ARI de estabilidad.
+- Abrir **Artifacts → resultados.zip** para consultar el archivo de configuración, las métricas, las asignaciones por ID y los demás materiales del ajuste. La etiqueta `sha256` identifica el archivo comprobado mediante descarga. Para K-Means radial el modelo conserva centros ordenados y límites. Para DBSCAN físico-espacial se guardan puntos núcleo, etiquetas, dimensiones activas y radio, sin el grafo de entrenamiento completo.
+
+[registro_mlflow.py](registro_mlflow.py) lee `MLFLOW_TRACKING_URI` y `DAGSHUB_USER_TOKEN` del `.env` local ignorado por Git. Solo admite el servidor HTTPS de DagsHub. Para recuperar las entradas de `resultados/` se necesita el historial de Git que incluye la revisión `a0eb537`. La preparación omite los paquetes binarios históricos y conserva los archivos locales existentes.
+
 ## Conclusión general
 
 Los tres estudios muestran que la ubicación aporta información relevante sobre el mercado de propiedades usadas de Moscú. Tanto los anillos radiales como los sectores territoriales permiten identificar diferencias en el precio y en el acceso al metro que no se reflejan con la misma intensidad en las características físicas de las viviendas.

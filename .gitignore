@@ -24,3 +24,6 @@ data/processed/*.csv
 data/processed/*.parquet
 data/processed/*.json
 reports/figures/*.png
+
+# Entradas históricas recuperables desde Git (VentasUsadas/registro_mlflow.py)
+VentasUsadas/resultados/
