@@ -69,7 +69,13 @@ Para ejecutar las pruebas y re-ejecutar los notebooks desde terminal:
 .venv/bin/jupyter nbconvert --to notebook --execute --inplace alquiler/01_EDA.ipynb alquiler/02_Limpieza.ipynb alquiler/03_Feature_Engineering.ipynb alquiler/04_Clustering.ipynb alquiler/05_Regresion_y_Regularizacion.ipynb alquiler/06_Refinamiento_Por_Cluster.ipynb
 ```
 
-Para habilitar tracking remoto en DagsHub (opcional; por defecto MLflow guarda en `./mlruns` local):
+## Resultados de experimentos (MLflow)
+
+Los resultados de los experimentos y sus corridas (*runs*) del flujo de alquileres (`Alquiler`) están disponibles en:
+
+- **DagsHub / MLflow:** https://dagshub.com/MontillaTomas/analisis-de-datos-tercer-parcial.mlflow/
+
+Para habilitar tracking remoto desde una copia local (opcional; si no se define `.env`, MLflow guarda en `./mlflow.db` local):
 
 ```bash
 cp .env.example .env
