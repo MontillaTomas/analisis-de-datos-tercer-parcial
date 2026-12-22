@@ -1,0 +1,142 @@
+{
+  "n_clusters": 28,
+  "etiquetas": {
+    "2": "C2",
+    "3": "C3",
+    "5": "C5",
+    "6": "C6",
+    "7": "C7",
+    "8": "C8",
+    "9": "C9",
+    "10": "C10",
+    "11": "C11",
+    "12": "C12",
+    "13": "C13",
+    "14": "C14",
+    "15": "C15",
+    "16": "C16",
+    "17": "C17",
+    "18": "C18",
+    "19": "C19",
+    "20": "C20",
+    "21": "U0",
+    "22": "U1",
+    "23": "U2",
+    "24": "U3",
+    "25": "U4",
+    "26": "U5",
+    "27": "U6",
+    "28": "U7",
+    "29": "U8",
+    "30": "U9",
+    "-1": "Ruido"
+  },
+  "colores": {
+    "2": "#c53c2d",
+    "3": "#9252b3",
+    "5": "#e08a0a",
+    "6": "#008876",
+    "7": "#496bd5",
+    "8": "#be487e",
+    "9": "#71952e",
+    "10": "#623cb3",
+    "11": "#aa5927",
+    "12": "#317eaa",
+    "13": "#d92858",
+    "14": "#009dac",
+    "15": "#846833",
+    "16": "#be6cd0",
+    "17": "#3b8945",
+    "18": "#e66832",
+    "19": "#4557a3",
+    "20": "#ac254c",
+    "21": "#005079",
+    "22": "#f1b51c",
+    "23": "#ac70c5",
+    "24": "#00ab86",
+    "25": "#e55b6b",
+    "26": "#6d67c5",
+    "27": "#82402b",
+    "28": "#59b9ea",
+    "29": "#adbf29",
+    "30": "#ee842a",
+    "-1": "#9399a3"
+  },
+  "ruido": -1,
+  "tipos_ruido": [
+    "original",
+    "subdivision",
+    "sin_ruido"
+  ],
+  "radio_m": 6371000.0,
+  "origen_rad": [
+    0.9723750309035186,
+    0.6552624087002482
+  ],
+  "coordenadas": [
+    "lat",
+    "lon"
+  ],
+  "ajuste": "Train",
+  "dbscan": {
+    "modelos": [
+      "dbscan_original.joblib",
+      "dbscan_c1.joblib",
+      "dbscan_c4.joblib"
+    ],
+    "metrica": "haversine",
+    "min_samples": 20,
+    "eps_original_rad": 0.00012776088207385852,
+    "eps_local_rad": 0.00011772092293203579,
+    "conservados": [
+      2,
+      3,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16
+    ],
+    "subdivisiones": {
+      "1": {
+        "0": 17,
+        "1": 18
+      },
+      "4": {
+        "0": 19,
+        "1": 20
+      }
+    },
+    "prediccion": "Punto núcleo más cercano dentro del radio de cada etapa"
+  },
+  "urbano": {
+    "modelo": "kmeans_k10.joblib",
+    "origen": "espacial_urbano/k10",
+    "cluster_original": 0,
+    "parametros": {
+      "n_clusters": 10,
+      "init": "k-means++",
+      "n_init": 50,
+      "max_iter": 300,
+      "algorithm": "lloyd",
+      "random_state": 42
+    },
+    "desplazamiento": 21,
+    "metrica": "euclidean",
+    "proyeccion": "x = R cos(lat0) (lon - lon0), y = R (lat - lat0), ángulos en radianes"
+  },
+  "estabilidad": {
+    "replicas": 10,
+    "fraccion_train": 0.8,
+    "reemplazo": false,
+    "semilla": 42,
+    "ari_incluye_ruido": true
+  }
+}

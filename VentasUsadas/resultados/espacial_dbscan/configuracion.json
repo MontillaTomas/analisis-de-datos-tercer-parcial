@@ -1,0 +1,68 @@
+{
+  "entradas": [
+    "lat",
+    "lon"
+  ],
+  "unidad": "radianes",
+  "radio_km": 6371.0,
+  "metrica": "haversine",
+  "origen_rad": [
+    0.9723750309035186,
+    0.6552624087002482
+  ],
+  "proyeccion": "equirectangular local",
+  "semilla": 42,
+  "repeticiones": 10,
+  "fraccion": 0.8,
+  "reemplazo": false,
+  "criterios": {
+    "wcss_tss": [
+      0.8,
+      0.6,
+      0.4
+    ],
+    "silhouette": [
+      0.25,
+      0.5,
+      0.75
+    ],
+    "dunn": [
+      0.1,
+      0.5,
+      1.0
+    ],
+    "davies_bouldin": [
+      2.0,
+      1.5,
+      1.0
+    ],
+    "ari": [
+      0.6,
+      0.8,
+      0.9
+    ]
+  },
+  "eps": {
+    "4": {
+      "posicion": 30842,
+      "percentil": 93.34180739664669,
+      "eps_rad": 5.905574895553983e-05,
+      "eps_m": 376.24417659574425,
+      "eps_km": 0.3762441765957443
+    },
+    "10": {
+      "posicion": 30098,
+      "percentil": 91.09012771623993,
+      "eps_rad": 8.849558382417012e-05,
+      "eps_m": 563.8053645437878,
+      "eps_km": 0.5638053645437878
+    },
+    "20": {
+      "posicion": 30174,
+      "percentil": 91.32013800617396,
+      "eps_rad": 0.00012776088207385852,
+      "eps_m": 813.9645796925527,
+      "eps_km": 0.8139645796925526
+    }
+  }
+}

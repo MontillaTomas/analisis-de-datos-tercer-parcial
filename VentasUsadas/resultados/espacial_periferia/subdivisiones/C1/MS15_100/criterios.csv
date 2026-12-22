@@ -1,0 +1,6 @@
+,Train,Validation
+wcss_tss,Deficiente,Deficiente
+silhouette,N/D,N/D
+dunn,N/D,N/D
+davies_bouldin,N/D,N/D
+ari,Deficiente,Deficiente

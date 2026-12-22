@@ -1,0 +1,6 @@
+,Objetivo,Train,Validation
+wcss_tss,"≤ 0,60",Muy bueno,Muy bueno
+silhouette,"≥ 0,50",Aceptable,Aceptable
+dunn,"≥ 0,50",Deficiente,Deficiente
+davies_bouldin,"≤ 1,50",Muy bueno,Muy bueno
+ari,"≥ 0,80",Aceptable,Regular

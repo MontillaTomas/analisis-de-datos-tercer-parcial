@@ -1,0 +1,7 @@
+,Objetivo,DBSCAN 20,S2 · 100 EOM,S3 · 100 LEAF,S4 · 200 EOM,S5 · 200 LEAF
+wcss_tss,"≤ 0,60",Muy bueno,Muy bueno,Muy bueno,Muy bueno,Muy bueno
+silhouette,"≥ 0,50",Deficiente,Deficiente,Aceptable,Deficiente,Aceptable
+dunn,"≥ 0,50",Deficiente,Deficiente,Deficiente,Deficiente,Deficiente
+davies_bouldin,"≤ 1,50",Muy bueno,Muy bueno,Muy bueno,Muy bueno,Muy bueno
+ari,"≥ 0,80",Muy bueno,Regular,Regular,Regular,Regular
+ari_comun,"≥ 0,80",Muy bueno,Aceptable,Muy bueno,Regular,Muy bueno

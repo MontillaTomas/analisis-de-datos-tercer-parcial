@@ -1,0 +1,5 @@
+,Train,Train,Train,Validation,Validation,Validation
+,n,pct,silhouette,n,pct,silhouette
+subgrupo,,,,,,
+-1,6,0.5141388174807198,,1,0.4975124378109453,
+0,1161,99.48586118251929,,200,99.50248756218906,
