@@ -14,3 +14,6 @@ jupyterlab>=4.2
 nbformat>=5.10
 nbconvert>=7.16
 pytest>=8.3
+hdbscan>=0.8.44
+geopandas>=1.2.1
+shapely>=2.2.0

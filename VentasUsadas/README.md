@@ -1,83 +1,304 @@
-# Ventas · Segmentación de propiedades usadas en Moscú
+# Mercado inmobiliario de Moscú — Ventas de propiedades usadas
 
-La fase 3 estudia si la proximidad entre viviendas permite identificar segmentos estables y si las características físicas añaden información. La unidad de observación es el anuncio, identificado por `id`. Se conservan nueve estudios en seis notebooks de clustering que entrenan con `lat` y `lon` o con coordenadas derivadas de ambas.
+## Objetivo del proyecto
 
-## Datos y orden de ejecución
+Analizar el mercado de viviendas de segunda mano de Moscú e identificar una segmentación espacial que permita explicar las diferencias en el **precio por metro cuadrado (RUB/m²)**.
 
-1. [EDA](1_EDA.ipynb) integra `secondary_market.csv`, `district_prices_monthly.csv` y `metro_stations.csv` de [Data](../../Data/). Produce `data/usadasEDA.csv`, con las coordenadas originales y el precio por m² sin tendencia.
-2. [Preprocesamiento](2_Preprocesamiento.ipynb) genera `usadasTrain.csv`, `usadasTest.csv`, `onehotTrain.joblib`, `parametrosTrain.json` y `transformacionesSet6.joblib` en [data](data/). Se reserva Test. Los estudios de clustering dividen las 39.028 filas de usadasTrain en 33.042 de Train hasta abril de 2024 y 5.986 de Validation entre mayo de 2024 y enero de 2025.
-3. La [segmentación espacial](3_Clustering_Segmentacion_Espacial.ipynb) reúne los cuatro estudios globales y selecciona DBSCAN Haversine como referencia. Su SET 5 proporciona los archivos comunes [k20_Train.csv](resultados/espacial_dbscan/k20_Train.csv), [k20_Validation.csv](resultados/espacial_dbscan/k20_Validation.csv) y [configuracion.json](resultados/espacial_dbscan/configuracion.json). Los estudios físico-espaciales parten de los datos preparados.
+El proyecto comprende una etapa de análisis exploratorio, una de preprocesamiento y tres investigaciones de clustering espacial:
 
-## Organización por población
+1. **Segmentación territorial:** identificación de clústeres periféricos mediante DBSCAN y división del núcleo urbano mediante K-Means.
+2. **Segmentación radial con K-Means:** construcción de cinco anillos concéntricos a partir de la distancia al centro.
+3. **Segmentación radial con HDBSCAN:** identificación de cuatro anillos atendiendo a las concentraciones de observaciones a distintas distancias del centro.
 
-La raíz contiene el EDA, el preprocesamiento y los cuatro estudios de mercado completo. Las carpetas [Urbano](Urbano/) y [Periferia](Periferia/) leen las mismas asignaciones por ID y partición. Se puede abrir cada notebook desde su carpeta. Los datos y resultados permanecen en la raíz de la fase y no se copian por región.
+El precio no interviene en la formación de los clústeres finales. Se utiliza posteriormente para caracterizarlos y estudiar si su pertenencia puede aportar información a un futuro modelo predictivo.
 
-| Población de la etapa inicial | Etiqueta DBSCAN | Train | Validation |
-|---|---|---:|---:|
-| Urbano | 0 | 26.418 | 4.784 |
-| Periferia | 1 a 16 | 5.686 | 1.044 |
-| Ruido inicial excluido de ambas líneas | −1 | 938 | 158 |
-| Total | | 33.042 | 5.986 |
+## Estructura del directorio
 
-El estudio urbano puede ejecutarse sin los resultados de la periferia. El notebook periférico filtra las etiquetas 1 a 16 antes de construir sus matrices. Las subdivisiones locales operan únicamente en C1 y C4. El ruido de la subdivisión posterior se conserva en su evaluación.
+```text
+VentasUsadas/
+├── data/
+├── Periferia/
+│   └── 3_Clustering_Espacial_Periferia_DBSCAN_Haversine.ipynb
+├── Urbano/
+│   └── 3_Clustering_Espacial_Urbano.ipynb
+├── 1_EDA.ipynb
+├── 2_Preprocesamiento.ipynb
+├── 3_Clustering_Espacial.ipynb
+├── 3_Clustering_Espacial_Radial_KMeans.ipynb
+├── 3_Clustering_Espacial_Radial_HDBSCAN.ipynb
+├── estabilidad_espacial.py
+├── Metricas_Clusters_Perifericos.md
+└── README.md
+```
 
-La estimación histórica de estabilidad de 16 y 18 grupos necesita remuestrear el mercado completo. Sus dos rutinas se conservan en [estabilidad_espacial.py](estabilidad_espacial.py), junto a la segmentación global. El notebook periférico reutiliza los CSV de réplicas, ARI y Jaccard de ambas etapas y comprueba la pertenencia de cada ID. El módulo no se ejecuta durante la lectura. Su función `reproducir_estabilidad()` requiere las asignaciones definitivas de 18 grupos y sobrescribe los resultados de remuestreo si se invoca explícitamente.
+Las carpetas `Periferia/` y `Urbano/` conservan los estudios específicos que fundamentaron las decisiones integradas en `3_Clustering_Espacial.ipynb`. No constituyen dos segmentaciones finales independientes.
 
-## Inventario según las entradas de entrenamiento
+---
 
-Los nombres de los notebooks regionales siguen el patrón `3_Clustering_<ámbito>_<algoritmo>_<distancia>.ipynb`. La distancia corresponde al modelo principal. Algunas evaluaciones utilizan otras distancias para contrastar los resultados.
+## 1. Análisis exploratorio de datos (EDA)
 
-| Ámbito y notebook | Entradas y método | Dependencia relevante |
-|---|---|---|
-| Espacial · [DBSCAN Haversine](3_Clustering_Segmentacion_Espacial.ipynb) | Latitud y longitud en radianes. Evalúa 4, 10 y 20 vecinos. | Une los CSV de Train y EDA por ID y verifica el orden de las particiones. |
-| Espacial · [HDBSCAN Haversine](3_Clustering_Segmentacion_Espacial.ipynb) | Las mismas dos coordenadas en radianes. | Preparación espacial y referencia DBSCAN de 20 vecinos. |
-| Periferia · [DBSCAN Haversine](Periferia/3_Clustering_Espacial_Periferia_DBSCAN_Haversine.ipynb) | Coordenadas en radianes. Refina las agrupaciones periféricas. | Asignaciones, configuración y modelo DBSCAN de 20 vecinos. |
-| Urbano · [K-Means euclídeo](Urbano/3_Clustering_Espacial_Urbano_KMeans_Euclidea.ipynb) | Este y norte en metros mediante proyección equirectangular local. | C0 y control de exclusión mediante las etiquetas globales. |
-| Urbano · [K-Medoids Manhattan](Urbano/3_Clustering_Espacial_Urbano_KMedoids_Manhattan.ipynb) | Las mismas coordenadas proyectadas, con distancia L1. | C0 y métricas publicadas de K-Means urbano incluidas en el notebook. |
-| Urbano · [DBSCAN Haversine](Urbano/3_Clustering_Espacial_Urbano_DBSCAN_Haversine.ipynb) | Latitud y longitud en radianes. Las referencias K-Means usan metros. | C0 y configuración de DBSCAN global. |
-| Urbano · [HDBSCAN Haversine](Urbano/3_Clustering_Espacial_Urbano_HDBSCAN_Haversine.ipynb) | Latitud y longitud en radianes. Las referencias K-Means usan metros. | C0 y configuración de DBSCAN global. |
-| Físico-espacial · [K-Means euclídeo](3_Clustering_Segmentacion_Espacial.ipynb) | Coordenadas ortográficas locales y diez atributos físicos. Seis ponderaciones y K de 2 a 5. | CSV de Train y EDA y contraste de coordenadas con el mercado secundario original. |
-| Físico-espacial · [DBSCAN euclídeo](3_Clustering_Segmentacion_Espacial.ipynb) | Distancias euclídeas precalculadas en los mismos bloques. Seis ponderaciones, dos mínimos de vecinos y tres radios. | Los mismos datos y el archivo de etiquetas de K-Means para la comparación pareada. |
+**Notebook:** [1_EDA.ipynb](1_EDA.ipynb)
 
-## Reproducción de la segmentación global
+Se construyó un dataset integrado a partir de las siguientes fuentes:
 
-Las secciones 3 y 4 estudian DBSCAN y HDBSCAN con Haversine. Las secciones 5 y 6 estudian DBSCAN y K-Means euclídeos. Las secciones 7 a 9 comparan los resultados y justifican la referencia regional. La ejecución predeterminada lee las asignaciones y las métricas guardadas, comprueba las particiones y reconstruye los mapas y las tablas. Para repetir los 67 ajustes y sus remuestreos, activar `RECALCULAR = True` y ejecutar desde el principio. Conservar los resultados originales para las comprobaciones.
+- `secondary_market.csv`: anuncios de venta de propiedades usadas.
+- `district_prices_monthly.csv`: indicadores mensuales del mercado inmobiliario por distrito.
+- `metro_stations.csv`: información y coordenadas de las estaciones de metro.
 
-## Resultados locales
+El análisis abarca anuncios publicados entre enero de 2020 y abril de 2026.
 
-| Directorio dentro de [resultados](resultados/) | Contenido y uso |
+### Principales tareas
+
+- Integración de las fuentes y verificación de los identificadores.
+- Análisis de distribuciones, valores faltantes y características físicas, espaciales, administrativas y temporales.
+- Construcción de `price_rub_sqr` a partir del precio y la superficie total de la propiedad.
+- Identificación de la estación de metro geográficamente más cercana mediante la distancia de Haversine.
+- Análisis de la asociación entre las variables y el precio mediante correlación de Pearson.
+- Evaluación de la multicolinealidad mediante el factor de inflación de la varianza (VIF).
+- Estudio de la evolución temporal del precio y eliminación multiplicativa de su tendencia.
+- Análisis de categorías de ambientes y antigüedad de los edificios.
+- Comparación de las distribuciones del precio original, sin tendencia, logarítmico y transformado mediante Box-Cox.
+
+### Hallazgos
+
+- La distancia al centro presentó la asociación lineal más fuerte con el precio por metro cuadrado (Pearson ≈ −0,601).
+- La distancia a la estación de metro más cercana también presentó una asociación negativa (Pearson ≈ −0,481).
+- Se detectó dependencia lineal entre las tasas de financiación.
+- Una tendencia cuadrática describió mejor la evolución mensual del precio en la comparación realizada.
+- Box-Cox redujo considerablemente la asimetría del precio, aunque no garantizó la normalidad de los residuos de un futuro modelo.
+
+**Salida:** `data/usadasEDA.csv`, con las variables originales y las características derivadas.
+
+## 2. Preprocesamiento
+
+**Notebook:** [2_Preprocesamiento.ipynb](2_Preprocesamiento.ipynb)
+
+Se prepararon los datos para los estudios posteriores y el futuro modelado del precio, conservando la trazabilidad mediante `id`.
+
+### Principales transformaciones
+
+- Codificación One-Hot de distritos, divisiones administrativas, tipologías de construcción, renovación, balcón y tipo de vendedor.
+- Eliminación de variables redundantes, indicadores macroeconómicos y variables de precio que no deben emplearse como predictores.
+- Conservación de características físicas, antigüedad, número original de ambientes y distancias geográficas relevantes.
+- Exclusión de registros con antigüedad no válida; se mantienen los edificios con antigüedad cero.
+- División cronológica: desarrollo hasta enero de 2025 y Test desde febrero de 2025.
+- Ajuste definitivo de la tendencia temporal y transformación Box-Cox utilizando únicamente el conjunto de entrenamiento de esta etapa.
+- Codificación de estación de metro más cercana y tipo de acceso en Train. La aplicación de esta última codificación a Test queda pendiente para el modelado supervisado.
+
+### Variable objetivo
+
+| Variable | Interpretación |
 |---|---|
-| [segmentacion_espacial](resultados/segmentacion_espacial/) | Conservar `metricas_kmeans.csv` como referencia de los 24 ajustes publicados. Las demás tablas reúnen métricas, regiones por ID, contingencias y concordancia entre métodos. |
-| [espacial_preparacion](resultados/espacial_preparacion/) | Coordenadas, particiones y controles de calidad. |
-| [espacial_dbscan](resultados/espacial_dbscan/) | Modelos, mapas, métricas y asignaciones globales. El prefijo `k20_` significa 20 vecinos mínimos. |
-| [espacial_hdbscan](resultados/espacial_hdbscan/) | Comparaciones por configuración y copia local de la biblioteca de densidad. |
-| [espacial_periferia](resultados/espacial_periferia/) | Resultados iniciales y subdivisiones de C1 y C4. |
-| [espacial_periferia_18](resultados/espacial_periferia_18/) | Modelos y asignaciones de los 18 grupos periféricos, con los casos de ruido. |
-| [fisico_espacial_dbscan](resultados/fisico_espacial_dbscan/) | Métricas, asignaciones, perfiles y comparación sobre filas idénticas. Conservar `referencia_kmeans.npz`, que contiene los ID y las etiquetas de los 24 ajustes de K-Means y sus 20 réplicas. La ejecución del notebook consolidado conserva este archivo. |
+| `price_rub_sqr` | Precio observado por metro cuadrado |
+| `price_rub_sqr_detrended` | Precio por metro cuadrado ajustado por la tendencia temporal |
+| `price_rub_sqr_detrended_boxcox` | Objetivo experimental para el posterior modelado predictivo |
 
-Las tablas y figuras urbanas también están dentro de los notebooks. Los identificadores de grupo son locales a cada modelo. El C0 urbano de esta línea procede del SET 5 de DBSCAN **Haversine**, con 20 vecinos, 26.418 observaciones de Train y 4.784 de Validation. El SET 5 de los estudios físico-espaciales designa el peso espacial del 100 % y emplea otra geometría.
+El parámetro Box-Cox definitivo del preprocesamiento es λ ≈ 0,1155. Para evaluar futuras predicciones en RUB/m² se deberá invertir la transformación y restituir el factor temporal.
 
-## Lectura de los resultados
+**Salidas:** `data/usadasTrain.csv`, `data/usadasTest.csv` y los parámetros de las transformaciones.
 
-- **Mercado completo.** DBSCAN Haversine con 20 vecinos cubre el 97,36 % de Validation, con ARI completo de 0,9298. Su Silhouette de 0,1113 y su Dunn de 0,0074 muestran las limitaciones de separación. Se mantiene como referencia para distinguir el núcleo y la periferia. Las tres soluciones de densidad seleccionadas basadas en coordenadas coinciden en el 94,85 % de las asignaciones regionales de Validation. K-Means divide el núcleo y solo separa parte de la periferia.
-- **Periferia.** La [división en 18 grupos](Metricas_Clusters_Perifericos.md) alcanza un ARI completo de 0,90223 y una cobertura del 98,75 % sobre la periferia de Validation.
-- **Núcleo urbano.** K-Means con K = 2 logra la mayor Silhouette de Validation (0,4371) y un ARI de 0,9947. K = 8 es una alternativa exploratoria más detallada. Los ensayos urbanos con densidad y K-Medoids no desplazaron la referencia K-Means.
-- **Aporte de los atributos físicos.** En K-Means con K = 3, los pesos espaciales del 50 %, 75 % y 100 % empataron en el criterio combinado. El ARI de Validation de 0,99863 favoreció al modelo espacial puro. Las etiquetas de los dos últimos coinciden en Validation. En el estudio físico-espacial de DBSCAN, 18 de 36 ajustes produjeron un único grupo y el mejor ajuste según su criterio reprodujo la presencia de balcón. Sobre las mismas filas, K-Means conservó mejor cohesión y mejores valores de Silhouette, CH y DB.
+Las coordenadas originales se recuperan por identificador desde el EDA para el clustering espacial, sin incorporarlas artificialmente al dataset de preprocesamiento.
 
-Las métricas de distintas geometrías y poblaciones no son directamente comparables. Los estudios mixtos incluyen un espacio común 50/50 y controles de cobertura. La utilidad para predecir precios requiere una evaluación posterior fuera de muestra.
+---
 
-## Alcance de la depuración
+## 3. Clustering espacial: núcleo urbano y periferia
 
-Se revisaron 17 notebooks de clustering según la matriz entregada al estimador. Se retiraron ocho. Después se consolidaron los cuatro estudios globales en un único notebook. Los siete estudios espaciales y los dos físico-espaciales mantienen sus resultados, incluidos los controles de peso espacial cero dentro de los estudios mixtos.
+**Notebook:** [3_Clustering_Espacial.ipynb](3_Clustering_Espacial.ipynb)
 
-| Línea retirada | Cantidad | Motivo |
-|---|---:|---|
-| Física en el mercado completo | 4 | Dos estudios de K-Means, uno de K-Medoids y uno de DBSCAN entrenaban con atributos físicos. Los resultados no justificaron continuar esta línea. |
-| Física dentro del núcleo urbano | 1 | K-Means usaba la ubicación solo para seleccionar viviendas y elaborar mapas. En K = 5, el filtro elevó la varianza de precio entre grupos de 1,326 % a 1,348 % en Validation. |
-| Distrito y accesibilidad | 3 | K-Means, K-Medoids y DBSCAN empleaban distrito, acceso al metro y tres distancias al centro o al metro. Esos predictores no forman un par de coordenadas de la vivienda. |
+### 3.1. Identificación de la estructura espacial
 
-La comprobación de los ID que dependía de dos exportaciones retiradas ahora contrasta la tabla de origen y las huellas SHA-256 de las secuencias originales. Se verificó que ambas exportaciones tenían el mismo orden antes de retirarlas.
+El estudio inicial comparó 67 configuraciones de cuatro enfoques:
 
-## Entorno
+- DBSCAN espacial con distancia de Haversine.
+- HDBSCAN espacial con distancia de Haversine.
+- DBSCAN físico-espacial con distancia euclídea.
+- K-Means físico-espacial con distancia euclídea.
 
-Usar el kernel del entorno del proyecto e instalar las [dependencias](../../requirements.txt) para un entorno nuevo. La comprobación local se hizo con Python 3.13, scikit-learn 1.9.1, Matplotlib 3.11.2 y hdbscan 0.8.44. Los notebooks de densidad utilizan la biblioteca externa `hdbscan` para HDBSCAN o DBCV. La copia de `espacial_hdbscan/paquetes/` corresponde a Windows x64 y Python 3.13. El DBSCAN físico-espacial usa la rutina interna `sklearn.cluster._dbscan_inner`, por lo que conviene mantener la versión comprobada de scikit-learn.
+Los experimentos basados en densidad y coordenadas mostraron una estructura compuesta por **un gran núcleo urbano continuo y varias concentraciones periféricas**. Tres configuraciones de densidad coincidieron en la asignación a región del 94,85 % de las observaciones en Validation.
+
+Se seleccionó DBSCAN Haversine con `min_samples = 20` y un radio de vecindad de 813,96 m para distinguir inicialmente ambas estructuras.
+
+### 3.2. Análisis de la periferia
+
+**Notebook auxiliar:** [3_Clustering_Espacial_Periferia_DBSCAN_Haversine.ipynb](Periferia/3_Clustering_Espacial_Periferia_DBSCAN_Haversine.ipynb)
+
+Se analizaron los 16 clústeres periféricos iniciales. C1 y C4 contenían concentraciones conectadas por el radio global, por lo que fueron estudiados individualmente.
+
+Al aplicar nuevamente DBSCAN Haversine con 20 observaciones como mínimo y un radio reducido a 750 m:
+
+- C1 se subdividió en C17 y C18.
+- C4 se subdividió en C19 y C20.
+- Los otros 14 clústeres conservaron sus identificadores.
+
+**Resultado: 18 clústeres periféricos.**
+
+Las métricas individuales se documentan también en [Metricas_Clusters_Perifericos.md](Metricas_Clusters_Perifericos.md).
+
+### 3.3. Análisis del núcleo urbano
+
+**Notebook auxiliar:** [3_Clustering_Espacial_Urbano.ipynb](Urbano/3_Clustering_Espacial_Urbano.ipynb)
+
+Una vez aislado el núcleo urbano C0, se compararon K-Means, K-Medoids, DBSCAN y HDBSCAN para subdividirlo.
+
+Se seleccionó **K-Means con K = 10**, utilizando coordenadas proyectadas en metros y distancia euclídea.
+
+La elección se fundamenta en que:
+
+- Es el primer K con WCSS/TSS inferior a 0,10 en Validation.
+- A partir de ese punto, las reducciones adicionales de inercia son menores.
+- Entre K = 10 y K = 20, presenta las mayores Silhouettes por observación y por grupo, y el menor Davies-Bouldin.
+- Mantiene alta estabilidad frente al remuestreo.
+
+**Resultado: 10 sectores urbanos (U0–U9).**
+
+### 3.4. Segmentación territorial definitiva
+
+La integración por identificador de ambos estudios produce **28 clústeres: 18 periféricos y 10 urbanos**.
+
+Se preservan las asignaciones de ruido con etiqueta `-1`. Los grupos se caracterizan posteriormente considerando precio por m², superficie, antigüedad, tipo de edificio, renovación y accesibilidad al metro, entre otras variables.
+
+La solución territorial distingue mercados locales que una segmentación puramente radial no necesariamente identifica. Por ejemplo, C3 tiene un precio mediano de 191.908 RUB/m², superior al de algunos sectores urbanos como U6 (111.827 RUB/m²).
+
+---
+
+## 4. Clustering espacial radial con K-Means
+
+**Notebook:** [3_Clustering_Espacial_Radial_KMeans.ipynb](3_Clustering_Espacial_Radial_KMeans.ipynb)
+
+### Metodología
+
+A diferencia del enfoque territorial, se utiliza una única variable: `to_center_km`, en kilómetros y sin escalado.
+
+K-Means unidimensional distribuye las observaciones en K grupos minimizando la suma de las distancias cuadráticas respecto de sus centroides radiales. Cada propiedad se asigna al centroide más próximo, independientemente de su dirección geográfica respecto al centro de Moscú.
+
+Se evaluaron valores de K entre 2 y 10 y se seleccionó **K = 5** por su equilibrio entre cohesión, separación y estabilidad.
+
+Los límites entre anillos corresponden a los puntos medios entre centroides radiales consecutivos. El último anillo permanece abierto hacia el exterior.
+
+### Cinco anillos resultantes
+
+| Anillo | Intervalo radial (km) | Centroide (km) | Precio mediano (RUB/m²) | Distancia mediana al metro (km) |
+|---|---:|---:|---:|---:|
+| R1 | 0–10,48 | 6,65 | 253.400 | 0,97 |
+| R2 | 10,48–19,73 | 14,32 | 163.900 | 2,42 |
+| R3 | 19,73–33,37 | 25,14 | 109.100 | 9,94 |
+| R4 | 33,37–51,52 | 41,61 | 63.400 | 24,55 |
+| R5 | Desde 51,52 | 61,44 | 52.300 | 47,06 |
+
+Los límites se muestran redondeados. Todas las observaciones reciben una asignación.
+
+El precio mediano disminuye un 79,4 % entre el primer y el último anillo. La distancia al metro aumenta sostenidamente, mientras que las características físicas y edilicias muestran diferencias mucho menores.
+
+K-Means divide la distribución incluso cuando no existen discontinuidades reales: los cinco anillos representan una segmentación radial operativa y no necesariamente cinco regiones naturales.
+
+---
+
+## 5. Clustering espacial radial con HDBSCAN
+
+**Notebook:** [3_Clustering_Espacial_Radial_HDBSCAN.ipynb](3_Clustering_Espacial_Radial_HDBSCAN.ipynb)
+
+### Metodología
+
+Se estudia la misma variable unidimensional, `to_center_km`, pero mediante un algoritmo jerárquico basado en densidad.
+
+HDBSCAN identifica concentraciones a diferentes niveles de densidad, selecciona ramas estables de su jerarquía y puede conservar observaciones como ruido. No necesita fijar previamente la cantidad de anillos.
+
+Se analizaron 24 configuraciones y se seleccionó H13:
+
+| Parámetro | Valor |
+|---|---|
+| Distancia | Euclídea unidimensional |
+| `min_cluster_size` | 661 |
+| `min_samples` | 10 |
+| `cluster_selection_method` | `eom` |
+
+La selección priorizó cobertura, estabilidad mediante ARI y Jaccard, y separación mediante Silhouette.
+
+### Cuatro anillos resultantes
+
+| Anillo | Alcance radial observado (km) | Precio mediano (RUB/m²) | Distancia mediana al metro (km) |
+|---|---:|---:|---:|
+| R1 | 0,51–22,43 | 190.100 | 1,62 |
+| R2 | 22,41–28,65 | 105.500 | 10,10 |
+| R3 | 34,34–49,06 | 62.900 | 24,69 |
+| R4 | 51,89–70,55 | 52.300 | 47,06 |
+
+Los extremos son rangos observados de las propiedades asignadas, no reglas rígidas de clasificación.
+
+El algoritmo conserva el 97,43 % de las observaciones; el resto queda como ruido. La frecuencia radial del primer anillo es casi 18 veces mayor que la del último en Train. Entre 29 y 34 km aparece una zona de baja concentración que HDBSCAN identifica como ruido.
+
+La densidad analizada corresponde a la frecuencia de observaciones por kilómetro de distancia al centro, **no a la densidad de viviendas por kilómetro cuadrado de superficie**.
+
+La solución permite detectar concentraciones de distinta densidad y zonas de transición. Sin embargo, concentra el 81,96 % de los anuncios en R1, presenta DBCV negativo y baja persistencia en los anillos exteriores; por ello no demuestra que existan cuatro regiones naturales claramente separadas.
+
+---
+
+## 6. Comparación de resultados
+
+### Métricas globales del conjunto unificado
+
+| Métrica | Territorial (DBSCAN + K-Means) | Radial K-Means | Radial HDBSCAN |
+|---|---:|---:|---:|
+| Cantidad de clústeres | 28 | 5 | 4 |
+| Cobertura (%) | 96,97 | 100,00 | 97,43 |
+| WCSS/TSS ↓ | 0,03603 | 0,05163 | 0,13576 |
+| Silhouette original ↑ | 0,4068 | 0,5718 | 0,5748 |
+| Silhouette por grupos ↑ | 0,5952 | 0,5959 | 0,6789 |
+| Dunn ↑ | — | 0,000536 | 0,000456 |
+| Calinski-Harabasz ↑ | 46.801,35 | 223.764,06 | 100.736,06 |
+| Davies-Bouldin ↓ | 0,5710 | 0,4826 | 0,4020 |
+| DBCV ↑ | −0,5640 | — | −0,4718 |
+| ARI medio ↑ | 0,9541 | 0,9947 | 0,8745 |
+| Jaccard medio ↑ | — | — | 0,9717 |
+| Persistencia media ↑ | — | — | 0,2095 |
+
+*Fuente: métricas guardadas en los tres notebooks finales; «—» indica que no se reporta ese indicador global en su tabla o no corresponde al método. El ARI territorial incluye el ruido; al considerar únicamente las observaciones agrupadas en ambas soluciones alcanza 0,9707.*
+
+### Interpretación de las métricas
+
+- **WCSS/TSS:** proporción de la dispersión total que permanece dentro de los grupos; menor indica mayor cohesión relativa.
+- **Silhouette original:** promedio por observación que evalúa la cohesión interna y separación respecto a otros grupos.
+- **Silhouette por grupos:** promedio de las medias de cada clúster con el mismo peso, independientemente de su tamaño.
+- **Calinski-Harabasz, Davies-Bouldin y Dunn:** indicadores complementarios de separación y compactación. Dunn es especialmente sensible al contacto entre grupos.
+- **DBCV:** validez de los grupos según su separación por densidad; un valor negativo revela limitaciones en esa separación.
+- **ARI medio y Jaccard:** estabilidad de las asignaciones ante el remuestreo.
+- **Persistencia:** estabilidad de las ramas de HDBSCAN al variar el nivel de densidad.
+
+Las métricas territoriales y radiales no son estrictamente comparables: unas se calculan sobre una geometría espacial bidimensional y otras sobre distancias unidimensionales al centro. El ruido se excluye de las métricas geométricas cuando corresponde. La evaluación unificada es descriptiva, ya que incorpora observaciones utilizadas durante el ajuste.
+
+### Selección según el objetivo
+
+| Enfoque | Principal aporte | Limitación |
+|---|---|---|
+| DBSCAN + K-Means territorial | Diferenciación de zonas locales, periferia y sectores urbanos | Mayor complejidad y fronteras contiguas dentro del núcleo |
+| K-Means radial | Cobertura completa, baja inercia relativa y alta estabilidad | Requiere elegir K e impone cortes incluso en regiones continuas |
+| HDBSCAN radial | Identificación de concentraciones de distinta densidad y zonas de transición | Menor cohesión radial y estabilidad global; permite ruido |
+
+Entre las dos alternativas radiales, **K-Means con cinco anillos** ofrece el mejor equilibrio operativo para representar la distancia al centro como una variable categórica, atendiendo a la cobertura del 100 %, WCSS/TSS inferior a 0,10 y ARI cercano a 1. HDBSCAN complementa este análisis al identificar cambios de densidad radial sin imponer un número de grupos.
+
+La segmentación territorial responde a una pregunta diferente: identificar zonas geográficas locales. Por ello no se descarta frente a la radial sobre la base de una única métrica.
+
+---
+
+## 7. Reproducibilidad y próximos pasos
+
+Para reproducir el análisis:
+
+1. Instalar las dependencias del proyecto declaradas en `requirements.txt` y `pyproject.toml`.
+2. Ejecutar `1_EDA.ipynb` y luego `2_Preprocesamiento.ipynb`.
+3. Ejecutar el notebook de clustering territorial y los dos notebooks radiales. Los notebooks de `Periferia/` y `Urbano/` documentan los experimentos que dieron lugar a la solución territorial.
+4. Revisar perfiles, mapas, métricas globales y métricas individuales de los clústeres.
+
+El notebook territorial recupera resultados, etiquetas y modelos guardados en `resultados/` por defecto; necesita que estos artefactos estén disponibles. La opción `RECALCULAR = True` repite los ajustes originales y sus evaluaciones, con mayor coste computacional. Para los mapas utiliza GeoPandas y Shapely. HDBSCAN requiere el paquete externo `hdbscan`.
+
+Los tres estudios utilizan un corte temporal común para clustering (Train anterior al 1 de mayo de 2024, Validation posterior hasta enero de 2025 y Test desde febrero de 2025). Los hiperparámetros se seleccionan en Validation y Test se reserva para evaluar la configuración elegida.
+
+Antes del futuro modelado, se deberá armonizar la codificación de Train y Test y reajustar todas las transformaciones únicamente dentro del conjunto de ajuste correspondiente.
+
+## Conclusión general
+
+Los tres estudios muestran que la ubicación aporta información relevante sobre el mercado de propiedades usadas de Moscú. Tanto los anillos radiales como los sectores territoriales permiten identificar diferencias en el precio y en el acceso al metro que no se reflejan con la misma intensidad en las características físicas de las viviendas.
+
+El proyecto deja disponibles tres formas de representar espacialmente las propiedades. El próximo paso será evaluar su aporte predictivo al precio por metro cuadrado mediante modelos comparables con y sin etiquetas de clustering, respetando los cortes cronológicos y evitando la fuga de información.
+
+La selección definitiva de la variable espacial para el modelado se realizará en función de su capacidad predictiva fuera de muestra, no exclusivamente de las métricas internas de clustering.

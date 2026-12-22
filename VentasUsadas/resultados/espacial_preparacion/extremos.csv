@@ -1,5 +1,0 @@
-﻿id,district,okrug,lat,lon,Conjunto,vertice_train,fuera_train,fuera_okrug_train,vecinos_train,sin_vecinos
-S011559,Kievsky,TAO,55.39479,36.69923,Train,True,False,False,2,False
-S028882,Zelenograd,ZelAO,56.02047,37.22374,Train,True,False,False,0,True
-S029897,Klyonovskoye,TAO,55.23408,37.46792,Train,True,False,False,14,False
-S035019,Novokosino,VAO,55.72328,37.91986,Train,True,False,False,3,False

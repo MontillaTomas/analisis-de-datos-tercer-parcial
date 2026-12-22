@@ -1,6 +1,0 @@
-,Train,Validation
-wcss_tss,Aceptable,Aceptable
-silhouette,Aceptable,Aceptable
-dunn,Deficiente,Deficiente
-davies_bouldin,Muy bueno,Muy bueno
-ari,Muy bueno,Aceptable

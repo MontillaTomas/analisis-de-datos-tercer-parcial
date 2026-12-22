@@ -1,7 +1,0 @@
-﻿Conjunto,Variable,Tipo,Faltantes,No finitos,Mínimo,Máximo,Fuera de dominio
-Total,lat,float64,0,0,55.23408,56.02047,0
-Total,lon,float64,0,0,36.69923,37.91986,0
-Train,lat,float64,0,0,55.23408,56.02047,0
-Train,lon,float64,0,0,36.69923,37.91986,0
-Validation,lat,float64,0,0,55.23757,56.01701,0
-Validation,lon,float64,0,0,36.70413,37.9002,0

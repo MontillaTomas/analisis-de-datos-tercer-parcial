@@ -1,7 +1,0 @@
-,Objetivo,ms 4,ms 10,ms 20
-wcss_tss,"≤ 0,60",Muy bueno,Muy bueno,Muy bueno
-silhouette,"≥ 0,50",Deficiente,Deficiente,Deficiente
-dunn,"≥ 0,50",Deficiente,Deficiente,Deficiente
-davies_bouldin,"≤ 1,50",Muy bueno,Muy bueno,Muy bueno
-ari,"≥ 0,80",Muy bueno,Muy bueno,Muy bueno
-ari_comun,"≥ 0,80",Muy bueno,Muy bueno,Muy bueno
